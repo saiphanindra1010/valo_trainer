@@ -1,0 +1,27 @@
+{
+  "name": "valo-analyst-bot",
+  "version": "0.1.0",
+  "description": "kill bill — chat-first Valorant mini-analyst Discord bot (Henrik API, no DB)",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "npm run build && node --test test/*.test.js",
+    "render": "npm run build && node scripts/render.js",
+    "verify:live": "node scripts/verify-live.js",
+    "verify:demo": "node scripts/verify-live.js --demo"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@google/generative-ai": "^0.24.1",
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.5",
+    "sharp": "^0.33.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.6.3"
+  }
+}
