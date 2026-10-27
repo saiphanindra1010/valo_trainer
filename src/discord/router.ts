@@ -1,0 +1,593 @@
+import { Client, EmbedBuilder } from 'discord.js';
+import { config } from '../config';
+import { HenrikError, fetchMatchById, fetchRecentMatches } from '../data/henrik';
+import { demoFetch, isDemoId } from '../data/demo';
+import { FetchResult, LiteMatch, PlayerSummary } from '../data/types';
+import { buildAdvanced, summarize } from '../analytics/lite';
+import { buildCoachPlan } from '../analytics/insights';
+import { AdvancedStats, CoachPlan } from '../analytics/types';
+import { buildDashboard, DashboardReport, scoreFromTeam } from '../dashboard/report';
+import { renderDashboard } from '../dashboard/renderer';
+import { saveSnapshot } from '../dashboard/store';
+import { renderDeathsByMap, renderMatchHeatmap } from '../map/renderer';
+import { helpEmbed, summaryEmbed, coachEmbed, wakeText, notLinkedHint, recordLine, winRateLine } from './formatter';
+import { generateNlpReply } from '../ai/gemini';
+import { okfFromClaim, okfFromCoachPlan, okfFromMatch, okfFromSummary } from '../okf/emit';
+import { putOkf } from '../okf/store';
+
+export interface ReplyFile {
+  attachment: Buffer;
+  name: string;
+}
+
+export interface ReplyPayload {
+  content?: string;
+  embeds?: EmbedBuilder[];
+  files?: ReplyFile[];
+}
+
+export interface ReplyContext {
+  /** Replace the current response, creating one if needed. */
+  edit(payload: ReplyPayload | string): Promise<void>;
+  /** Send an additional message. */
+  send(payload: ReplyPayload | string): Promise<void>;
+}
+
+type ChatTurn = { role: 'user' | 'assistant'; text: string };
+
+interface UserState {
+  riotId?: string;
+  fetchedAt?: number;
+  res?: FetchResult;
+  summary?: PlayerSummary;
+  advanced?: AdvancedStats | null;
+  plan?: CoachPlan;
+  report?: DashboardReport;
+  history: ChatTurn[];
+}
+
+const DATA_TTL_MS = 60 * 60 * 1000;
+const REUSE_MS = 60 * 1000;
+const COOLDOWN_MS = 5 * 1000;
+const MAX_HEATMAPS = 3;
+
+const users = new Map<string, UserState>();
+const cooldowns = new Map<string, number>();
+
+function stateFor(userId: string): UserState {
+  let state = users.get(userId);
+  if (!state) {
+    state = { history: [] };
+    users.set(userId, state);
+  }
+  if (!state.history) state.history = [];
+  return state;
+}
+
+function pushHistory(state: UserState, role: 'user' | 'assistant', text: string): void {
+  state.history.push({ role, text: text.slice(0, 900) });
+  if (state.history.length > 8) state.history = state.history.slice(-8);
+}
+
+export function shouldRespondMessage(msg: any, client: Client): boolean {
+  if (msg.author?.bot) return false;
+  const botId = client.user?.id;
+  if (!botId) return false;
+  if (msg.channel?.isDMBased?.()) return true;
+  if (msg.mentions?.users?.has?.(botId)) return true;
+  if (msg.mentions?.repliedUser?.id === botId) return true;
+  if (config.analysisChannelId && msg.channelId === config.analysisChannelId) return true;
+  return false;
+}
+
+function stripMentions(content: string, client?: Client): string {
+  let text = String(content ?? '');
+  if (client?.user?.id) text = text.replace(new RegExp(`<@!?${client.user.id}>`, 'g'), ' ');
+  return text.replace(/<@!?\d+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+interface ParsedId {
+  name: string;
+  tag: string;
+  raw: string;
+}
+
+const ID_PREFIX =
+  /^(?:my\s+(?:valo|valorant|riot)\s*id\s*(?:is)?|analyse|analyze|review|link|stats|profile|check|what about|player|riot id|for|of|is|last|\d+|matches?|games?)\s+/i;
+
+export function parseRiotId(content: string): ParsedId | null {
+  const matches = [
+    ...String(content ?? '').matchAll(/([A-Za-z0-9][A-Za-z0-9 ._-]{1,17})#([A-Za-z0-9]{3,8})/g)
+  ];
+  if (!matches.length) return null;
+  const match = matches[matches.length - 1];
+  let name = match[1].trim();
+  let previous = '';
+  while (name !== previous) {
+    previous = name;
+    name = name.replace(ID_PREFIX, '').trim();
+  }
+  name = name.replace(/^(?:id|is)\s+/i, '').trim();
+  const tag = match[2].trim();
+  if (name.length < 3 || name.length > 16 || !/[A-Za-z]/.test(name) || tag.length < 3 || tag.length > 8) {
+    return null;
+  }
+  return { name, tag, raw: `${name}#${tag}` };
+}
+
+export function parseCount(content: string): number {
+  const text = String(content ?? '');
+  const last = text.match(/\blast\s+(\d{1,3})\b/i);
+  const games = text.match(/\b(\d{1,3})\s*(?:matches|games)\b/i);
+  const analyze = text.match(/\b(?:analyse|analyze|review)\b[^#]*#\S+\s+(\d{1,3})\b/i);
+  const raw = last?.[1] ?? games?.[1] ?? analyze?.[1];
+  const n = raw ? Number.parseInt(raw, 10) : 20;
+  if (!Number.isFinite(n)) return 20;
+  return Math.max(1, Math.min(config.maxMatches, n));
+}
+
+function isAnalyzeRequest(content: string): boolean {
+  return /(?:analyse|analyze|review|dashboard|report|coach me|full analysis)/i.test(content);
+}
+
+function isHeatmapRequest(content: string): boolean {
+  return /(?:heatmap|heat map|death ?map|where did i die|show.*map)/i.test(content);
+}
+
+function isMatchListRequest(content: string): boolean {
+  return /(?:last\s+\d+\s+matches?|match log|recent matches|list.*matches)/i.test(content);
+}
+
+function isCoachRequest(content: string): boolean {
+  return /(?:what am i doing wrong|how do i improve|how to improve|weakness|stuck|hardstuck|one thing|coach me|fix my)/i.test(
+    content
+  );
+}
+
+function buildLinks(res: FetchResult): string {
+  const [name, tag] = res.riotId.split('#');
+  const tracker = `https://tracker.gg/valorant/profile/riot/${encodeURIComponent(name ?? '')}%23${encodeURIComponent(
+    tag ?? ''
+  )}`;
+  const parts = [`[Tracker](${tracker})`];
+  if (config.publicBaseUrl) {
+    parts.push(`[Dashboard](${config.publicBaseUrl.replace(/\/$/, '')}/dashboard/${encodeURIComponent(res.riotId)})`);
+    parts.push(`[OKF](${config.publicBaseUrl.replace(/\/$/, '')}/okf/${encodeURIComponent(res.riotId)})`);
+  }
+  return parts.join(' · ');
+}
+
+function emitRecords(res: FetchResult, summary: PlayerSummary, advanced: AdvancedStats | null, plan: CoachPlan): void {
+  try {
+    const records = [
+      ...res.matches.map((m) => okfFromMatch(m, res)),
+      okfFromSummary(res, summary, advanced),
+      okfFromCoachPlan(res, plan),
+      ...plan.insights.map((i) => okfFromClaim(res, i))
+    ];
+    putOkf(res.riotId, records);
+  } catch (error) {
+    console.warn('[okf] emit failed', error);
+  }
+}
+
+async function loadStats(
+  state: UserState,
+  name: string,
+  tag: string,
+  count: number
+): Promise<{ res: FetchResult; summary: PlayerSummary; advanced: AdvancedStats | null; plan: CoachPlan; report: DashboardReport }> {
+  let res: FetchResult;
+  if (isDemoId(name, tag)) {
+    res = demoFetch('DEMO#1234', count);
+  } else {
+    res = await fetchRecentMatches(name, tag, count, { detailLimit: config.detailMatches });
+  }
+  const summary = summarize(res.matches);
+  const advanced = buildAdvanced(res.matches);
+  const plan = buildCoachPlan(summary, advanced);
+  const report = buildDashboard(res, summary, advanced, plan);
+
+  state.riotId = res.riotId;
+  state.fetchedAt = Date.now();
+  state.res = res;
+  state.summary = summary;
+  state.advanced = advanced;
+  state.plan = plan;
+  state.report = report;
+  emitRecords(res, summary, advanced, plan);
+  saveSnapshot({
+    riotId: res.riotId,
+    res,
+    report,
+    advanced,
+    plan
+  });
+  return { res, summary, advanced, plan, report };
+}
+
+function canReuse(state: UserState, riotId: string, count: number): boolean {
+  return (
+    !!state.res &&
+    !!state.summary &&
+    state.riotId?.toLowerCase() === riotId.toLowerCase() &&
+    state.res.requested === count &&
+    !!state.fetchedAt &&
+    Date.now() - state.fetchedAt < REUSE_MS
+  );
+}
+
+function stale(state: UserState): boolean {
+  return !state.fetchedAt || Date.now() - state.fetchedAt > DATA_TTL_MS || !state.res || !state.summary;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof HenrikError) {
+    if (error.code === 'not_found') return error.message;
+    if (error.code === 'rate_limit') return error.message;
+    if (error.code === 'no_standard') return error.message;
+    if (error.code === 'timeout') return 'The data provider timed out. Try again in a moment.';
+    return error.message;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return message.slice(0, 280) || 'The data pull failed. Try again.';
+}
+
+function scoreLine(m: LiteMatch): string {
+  return scoreFromTeam(m.team, m.roundScores) ?? `${m.rounds ?? '?'}r`;
+}
+
+/** Stable unique attachment names, including synthetic demo ids. */
+function heatmapFileName(match: LiteMatch, index: number): string {
+  const id = match.id.replace(/[^a-z0-9]/gi, '').slice(-8) || 'match';
+  const map = match.map.replace(/[^a-z0-9]/gi, '') || 'map';
+  return `deathmap-${map}-${String(index + 1).padStart(2, '0')}-${id}.png`;
+}
+
+function dataCaption(res: FetchResult, summary: PlayerSummary): string {
+  const detail =
+    res.detailMatches > 0
+      ? `${res.detailMatches}/${res.detailRequested} games have round detail`
+      : 'summary only, older games are not in v4';
+  return `**${res.riotId}** · ${recordLine(summary)} · ${winRateLine(summary)} · K/D ${summary.kd} · ${detail}`;
+}
+
+async function sendAnalysis(
+  ctx: ReplyContext,
+  res: FetchResult,
+  summary: PlayerSummary,
+  advanced: AdvancedStats | null,
+  plan: CoachPlan,
+  includeHeatmaps: boolean
+): Promise<void> {
+  const embeds: EmbedBuilder[] = [summaryEmbed(res, summary, advanced)];
+  const coach = coachEmbed(res, plan);
+  if (coach) embeds.push(coach);
+
+  let png: Buffer | null = null;
+  try {
+    const report = buildDashboard(res, summary, advanced, plan);
+    png = await renderDashboard(res, report);
+    saveSnapshot({ riotId: res.riotId, res, report, advanced, plan, png });
+  } catch (error) {
+    console.warn('[dashboard] render failed', error);
+  }
+
+  const links = buildLinks(res);
+  const howTo = config.publicBaseUrl ? '' : ' Ask for `show heatmap` for the death maps.';
+  await ctx.edit({
+    content: `${dataCaption(res, summary)}\n${links}${howTo}`.trim(),
+    embeds,
+    files: png ? [{ attachment: png, name: `coach-${res.riotId.replace('#', '-')}.png` }] : undefined
+  });
+
+  if (includeHeatmaps) {
+    const detailed = res.matches.filter((m) => (m.detail?.deaths.length ?? 0) > 0).slice(0, MAX_HEATMAPS);
+    if (detailed.length) {
+      const files: ReplyFile[] = [];
+      for (let i = 0; i < detailed.length; i++) {
+        const match = detailed[i];
+        try {
+          const buf = await renderMatchHeatmap(match);
+          if (buf) files.push({ attachment: buf, name: heatmapFileName(match, i) });
+        } catch (error) {
+          console.warn('[heatmap] render failed', error);
+        }
+      }
+      if (files.length) {
+        await ctx.send({
+          content: `Death maps for ${detailed
+            .slice(0, files.length)
+            .map((m) => `${m.map} ${m.agent} ${m.kills}/${m.deaths}/${m.assists}`)
+            .join(' · ')}. Red = death, amber = first death, numbers = death order.`,
+          files
+        });
+      }
+    }
+  }
+}
+
+async function sendHeatmaps(ctx: ReplyContext, state: UserState, content: string): Promise<void> {
+  if (!state.res || !state.summary) {
+    await ctx.edit(notLinkedHint());
+    return;
+  }
+  const detailed = state.res.matches.filter((m) => (m.detail?.deaths.length ?? 0) > 0);
+  if (!detailed.length) {
+    await ctx.edit(
+      'No round-level death locations in this sample. The v4 endpoint only covers recent matches. Re-link with `last 20` and try again.'
+    );
+    return;
+  }
+
+  const lowered = content.toLowerCase();
+  const mapName = state.res.matches.map((m) => m.map).find((m) => lowered.includes(m.toLowerCase()));
+
+  if (mapName) {
+    const mapMatches = detailed.filter((m) => m.map.toLowerCase() === mapName.toLowerCase());
+    if (!mapMatches.length) {
+      await ctx.edit(`No detailed deaths on ${mapName} in this sample.`);
+      return;
+    }
+    const buf = await renderDeathsByMap(mapName, mapMatches);
+    if (!buf) {
+      await ctx.edit(`Could not render the ${mapName} death map.`);
+      return;
+    }
+    await ctx.edit({
+      content: `**${mapName} death zones** · ${mapMatches.length} detailed game${
+        mapMatches.length === 1 ? '' : 's'
+      } · ${mapMatches.reduce((sum, m) => sum + (m.detail?.deaths.length ?? 0), 0)} deaths. The glow is the density of death locations; callouts come from valorant-api.com.`,
+      files: [{ attachment: buf, name: `deathzones-${mapName}.png` }]
+    });
+    return;
+  }
+
+  const targets = detailed.slice(0, MAX_HEATMAPS);
+  const files: ReplyFile[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const match = targets[i];
+    const buf = await renderMatchHeatmap(match);
+    if (buf) files.push({ attachment: buf, name: heatmapFileName(match, i) });
+  }
+  if (!files.length) {
+    await ctx.edit('Could not render the death maps for this sample.');
+    return;
+  }
+  await ctx.edit({
+    content: `**${files.length} death map${files.length === 1 ? '' : 's'}** · red = death, amber = first death, numbers = death order. Ask \`show heatmap Lotus\` for an aggregate map.`,
+    files
+  });
+}
+
+async function sendMatchList(ctx: ReplyContext, state: UserState, count: number): Promise<void> {
+  if (!state.res) {
+    await ctx.edit(notLinkedHint());
+    return;
+  }
+  const rows = state.res.matches.slice(0, Math.max(1, Math.min(20, count)));
+  const lines = rows.map((m, i) => {
+    const result = m.outcome === 'win' ? 'W' : m.outcome === 'loss' ? 'L' : m.outcome === 'draw' ? 'D' : '?';
+    const score = scoreLine(m);
+    const acs = m.rounds && m.rounds > 0 && m.score > 0 ? Math.round(m.score / m.rounds) : null;
+    return `${i + 1}. **${result}** ${m.map} · ${m.agent} · ${m.kills}/${m.deaths}/${m.assists} · ${score} · ${
+      acs ?? '—'
+    } ACS${m.detail ? ` · ${m.detail.deaths.length} mapped deaths` : ''}`;
+  });
+  await ctx.edit({
+    content: `**${state.res.riotId} — last ${rows.length} standard matches**\n${lines.join('\n')}\n${buildLinks(
+      state.res
+    )}`
+  });
+}
+
+async function handleLink(ctx: ReplyContext, userId: string, parsed: ParsedId, content: string): Promise<void> {
+  const now = Date.now();
+  if (now < (cooldowns.get(userId) ?? 0)) {
+    await ctx.edit('Easy. Give me a few seconds between data pulls.');
+    return;
+  }
+  cooldowns.set(userId, now + COOLDOWN_MS);
+  const count = parseCount(content);
+  const state = stateFor(userId);
+  const analyze = isAnalyzeRequest(content);
+
+  if (canReuse(state, parsed.raw, count) && state.res && state.summary && state.plan && state.advanced !== undefined) {
+    await sendAnalysis(ctx, state.res, state.summary, state.advanced, state.plan, analyze);
+    return;
+  }
+
+  await ctx.edit(
+    `Pulling **${parsed.raw}** last ${count} standard games${
+      config.detailMatches > 0 ? ` with round detail for up to ${config.detailMatches}` : ''
+    }. This can take a few seconds.`
+  );
+
+  try {
+    const { res, summary, advanced, plan } = await loadStats(state, parsed.name, parsed.tag, count);
+    pushHistory(state, 'user', content);
+    pushHistory(state, 'assistant', `Loaded ${res.riotId}: ${recordLine(summary)}, ${winRateLine(summary)}, K/D ${summary.kd}.`);
+    await sendAnalysis(ctx, res, summary, advanced, plan, analyze);
+  } catch (error) {
+    console.error('[data] pull failed', error);
+    await ctx.edit(`Could not pull that sample. ${errorMessage(error)}`);
+  }
+}
+
+async function handleVctMatch(ctx: ReplyContext, matchId: string): Promise<void> {
+  try {
+    await ctx.edit(`Pulling match \`${matchId}\`.`);
+    const { data } = await fetchMatchById(matchId);
+    const meta = data?.metadata ?? {};
+    const map = meta?.map?.name ?? 'Unknown map';
+    const mode = meta?.queue?.name ?? 'Unknown mode';
+    const players: any[] = Array.isArray(data?.players) ? data.players : [];
+    const teams: any[] = Array.isArray(data?.teams) ? data.teams : [];
+    const score = teams
+      .map((t) => `${t.team_id ?? '?'} ${t.rounds?.won ?? '?'}`)
+      .join(' · ');
+    const top = [...players]
+      .sort((a, b) => Number(b?.stats?.kills ?? 0) - Number(a?.stats?.kills ?? 0))
+      .slice(0, 6)
+      .map(
+        (p) =>
+          `${p?.agent?.name ?? '?'} ${p?.name ?? ''}#${p?.tag ?? ''} · ${p?.stats?.kills ?? 0}/${p?.stats?.deaths ?? 0}/${
+            p?.stats?.assists ?? 0
+          }`
+      )
+      .join('\n');
+    await ctx.edit({
+      content: `**${map} · ${mode}**\n${score}\n\`\`\`\n${top || 'No player data'}\n\`\`\``
+    });
+  } catch (error) {
+    await ctx.edit(`Could not pull that match. ${errorMessage(error)}`);
+  }
+}
+
+export async function handleText(userId: string, rawContent: string, ctx: ReplyContext, client?: Client): Promise<void> {
+  const content = stripMentions(rawContent, client);
+  if (!content) return;
+
+  if (/^(?:coach\s*)?(?:wake|wakeup|wake up)\b/i.test(content)) {
+    await ctx.edit(wakeText());
+    return;
+  }
+  if (/^help\b/i.test(content) || /^commands?\b/i.test(content)) {
+    await ctx.edit({ embeds: [helpEmbed()] });
+    return;
+  }
+
+  const vctMatch = content.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i);
+  if (vctMatch) {
+    await handleVctMatch(ctx, vctMatch[0]);
+    return;
+  }
+
+  const parsed = parseRiotId(content);
+  if (parsed) {
+    await handleLink(ctx, userId, parsed, content);
+    return;
+  }
+
+  const state = stateFor(userId);
+
+  if (isHeatmapRequest(content)) {
+    await sendHeatmaps(ctx, state, content);
+    return;
+  }
+
+  if (isMatchListRequest(content)) {
+    await sendMatchList(ctx, state, parseCount(content));
+    return;
+  }
+
+  if (isCoachRequest(content)) {
+    if (stale(state) || !state.plan) {
+      await ctx.edit(notLinkedHint());
+      return;
+    }
+    const embeds: EmbedBuilder[] = [];
+    if (state.summary) embeds.push(summaryEmbed(state.res!, state.summary, state.advanced ?? null));
+    const coach = coachEmbed(state.res!, state.plan);
+    if (coach) embeds.push(coach);
+    await ctx.edit({
+      content: coach
+        ? `One focus for **${state.res!.riotId}**, ranked from the exact sample.`
+        : `No claim clears the evidence bar in ${state.summary?.games ?? 0} games yet.`,
+      embeds
+    });
+    return;
+  }
+
+  if (/^(?:dashboard|report)\b/i.test(content)) {
+    if (stale(state) || !state.res || !state.report) {
+      await ctx.edit(notLinkedHint());
+      return;
+    }
+    try {
+      const png = await renderDashboard(state.res, state.report);
+      saveSnapshot({
+        riotId: state.res.riotId,
+        res: state.res,
+        report: state.report,
+        advanced: state.advanced ?? null,
+        plan: state.plan!,
+        png
+      });
+      const link = config.publicBaseUrl
+        ? `\n${config.publicBaseUrl.replace(/\/$/, '')}/dashboard/${encodeURIComponent(state.res.riotId)}`
+        : '';
+      await ctx.edit({
+        content: `${dataCaption(state.res, state.summary!)}${link}`,
+        files: [{ attachment: png, name: `coach-${state.res.riotId.replace('#', '-')}.png` }]
+      });
+    } catch (error) {
+      console.error('[dashboard] request failed', error);
+      await ctx.edit('Could not render the dashboard right now.');
+    }
+    return;
+  }
+
+  if (!stale(state) && state.res && state.summary) {
+    pushHistory(state, 'user', content);
+    if (config.geminiApiKey) {
+      try {
+        const text = await generateNlpReply(
+          content,
+          state.res,
+          state.summary,
+          state.advanced ?? null,
+          state.plan ?? null,
+          state.history.slice(0, -1)
+        );
+        if (text) {
+          pushHistory(state, 'assistant', text);
+          await ctx.edit(text);
+          return;
+        }
+      } catch (error) {
+        console.warn('[ai] follow-up failed', error);
+      }
+      state.history.pop();
+    }
+    const coach = state.plan ? coachEmbed(state.res, state.plan) : null;
+    if (coach) {
+      await ctx.edit({ embeds: [summaryEmbed(state.res, state.summary, state.advanced ?? null), coach] });
+      return;
+    }
+    await ctx.edit(notLinkedHint());
+    return;
+  }
+
+  if (config.geminiApiKey) {
+    try {
+      const text = await generateNlpReply(content, null, null, null, null, state.history);
+      if (text) {
+        pushHistory(state, 'user', content);
+        pushHistory(state, 'assistant', text);
+        await ctx.edit(text);
+        return;
+      }
+    } catch (error) {
+      console.warn('[ai] general reply failed', error);
+    }
+  }
+
+  await ctx.edit(
+    `${notLinkedHint()}\nTry \`my valo id is Name#TAG\`, \`/link\`, or \`DEMO#1234\` for a synthetic sample.`
+  );
+}
+
+/** Compatibility helper used by tests and older callers. */
+export async function handleTextForTests(userId: string, content: string): Promise<string[]> {
+  const out: string[] = [];
+  await handleText(userId, content, {
+    edit: async (payload) => {
+      out.push(typeof payload === 'string' ? payload : payload.content ?? '[embed/file payload]');
+    },
+    send: async (payload) => {
+      out.push(typeof payload === 'string' ? payload : payload.content ?? '[follow-up payload]');
+    }
+  });
+  return out;
+}
