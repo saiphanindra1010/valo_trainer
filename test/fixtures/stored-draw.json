@@ -1,0 +1,52 @@
+{
+  "status": 200,
+  "data": [
+    {
+      "meta": {
+        "id": "36c3bae9-c963-4841-bc7e-bbefb1a3c8f1",
+        "map": {
+          "id": "7eaecc1b-4337-bbf6-6ab9-04b8f06b3319",
+          "name": "Ascent"
+        },
+        "version": "release-05.08-shipping-20-782433",
+        "mode": "Competitive",
+        "started_at": "2022-10-25T15:33:36.034Z",
+        "season": {
+          "id": "aca29595-40e4-01f5-3f35-b1b3d304c96e",
+          "short": "e5a3"
+        },
+        "region": "ap",
+        "cluster": "Mumbai"
+      },
+      "stats": {
+        "puuid": "939a6ad3-69ed-54ed-91f4-f0aeacca1280",
+        "name": "WicK",
+        "tag": "AIM",
+        "team": "Blue",
+        "level": 114,
+        "character": {
+          "id": "8e253930-4c05-31dd-1b6c-968525494517",
+          "name": "Omen"
+        },
+        "tier": 12,
+        "score": 6561,
+        "kills": 22,
+        "deaths": 16,
+        "assists": 6,
+        "shots": {
+          "head": 14,
+          "body": 70,
+          "leg": 4
+        },
+        "damage": {
+          "made": 4386,
+          "received": 3302
+        }
+      },
+      "teams": {
+        "red": 14,
+        "blue": 14
+      }
+    }
+  ]
+}

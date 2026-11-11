@@ -1,0 +1,246 @@
+{
+  "status": 200,
+  "results": {
+    "total": 69,
+    "returned": 5,
+    "before": 0,
+    "after": 64
+  },
+  "data": [
+    {
+      "meta": {
+        "id": "ba6bda72-cec3-4903-b771-aeda69fccf85",
+        "map": {
+          "id": "2fe4ed3a-450a-948b-6d6b-e89a78e680a9",
+          "name": "Lotus"
+        },
+        "version": "release-13.08-shipping-20-5715960",
+        "mode": "Competitive",
+        "started_at": "2026-10-20T06:39:59.989Z",
+        "season": {
+          "id": "d816f426-48ea-f052-117f-9697a155b319",
+          "short": "e11a6"
+        },
+        "region": "ap",
+        "cluster": "Mumbai"
+      },
+      "stats": {
+        "puuid": "939a6ad3-69ed-54ed-91f4-f0aeacca1280",
+        "name": "",
+        "tag": "",
+        "team": "Red",
+        "level": 263,
+        "character": {
+          "id": "dade69b4-4f5a-8528-247b-219e5a1facd6",
+          "name": "Fade"
+        },
+        "tier": 15,
+        "score": 3412,
+        "kills": 11,
+        "deaths": 11,
+        "assists": 10,
+        "shots": {
+          "head": 11,
+          "body": 39,
+          "leg": 2
+        },
+        "damage": {
+          "made": 2599,
+          "received": 2259
+        }
+      },
+      "teams": {
+        "red": 13,
+        "blue": 10
+      }
+    },
+    {
+      "meta": {
+        "id": "322ecf2e-990c-49e0-bcb6-f5c7edcfd921",
+        "map": {
+          "id": "2c9d57ec-4431-9c5e-2939-8f9ef6dd5cba",
+          "name": "Bind"
+        },
+        "version": "release-13.08-shipping-20-5715960",
+        "mode": "Competitive",
+        "started_at": "2026-10-20T05:58:19.478Z",
+        "season": {
+          "id": "d816f426-48ea-f052-117f-9697a155b319",
+          "short": "e11a6"
+        },
+        "region": "ap",
+        "cluster": "Mumbai"
+      },
+      "stats": {
+        "puuid": "939a6ad3-69ed-54ed-91f4-f0aeacca1280",
+        "name": "",
+        "tag": "",
+        "team": "Blue",
+        "level": 263,
+        "character": {
+          "id": "8e253930-4c05-31dd-1b6c-968525494517",
+          "name": "Omen"
+        },
+        "tier": 15,
+        "score": 4994,
+        "kills": 18,
+        "deaths": 15,
+        "assists": 3,
+        "shots": {
+          "head": 17,
+          "body": 41,
+          "leg": 4
+        },
+        "damage": {
+          "made": 3810,
+          "received": 2896
+        }
+      },
+      "teams": {
+        "red": 13,
+        "blue": 9
+      }
+    },
+    {
+      "meta": {
+        "id": "960e91ef-767c-468b-955d-48f18ad21fc3",
+        "map": {
+          "id": "2fe4ed3a-450a-948b-6d6b-e89a78e680a9",
+          "name": "Lotus"
+        },
+        "version": "release-13.08-shipping-20-5715960",
+        "mode": "Competitive",
+        "started_at": "2026-10-20T05:28:43.134Z",
+        "season": {
+          "id": "d816f426-48ea-f052-117f-9697a155b319",
+          "short": "e11a6"
+        },
+        "region": "ap",
+        "cluster": "Mumbai"
+      },
+      "stats": {
+        "puuid": "939a6ad3-69ed-54ed-91f4-f0aeacca1280",
+        "name": "",
+        "tag": "",
+        "team": "Blue",
+        "level": 263,
+        "character": {
+          "id": "8e253930-4c05-31dd-1b6c-968525494517",
+          "name": "Omen"
+        },
+        "tier": 15,
+        "score": 4307,
+        "kills": 14,
+        "deaths": 14,
+        "assists": 10,
+        "shots": {
+          "head": 14,
+          "body": 31,
+          "leg": 2
+        },
+        "damage": {
+          "made": 2727,
+          "received": 2624
+        }
+      },
+      "teams": {
+        "red": 13,
+        "blue": 6
+      }
+    },
+    {
+      "meta": {
+        "id": "0e8c60a1-21e3-4bfe-abb4-fea427923530",
+        "map": {
+          "id": "2bee0dc9-4ffe-519b-1cbd-7fbe763a6047",
+          "name": "Haven"
+        },
+        "version": "release-13.08-shipping-20-5715960",
+        "mode": "Deathmatch",
+        "started_at": "2026-10-20T05:09:13.287Z",
+        "season": {
+          "id": "d816f426-48ea-f052-117f-9697a155b319",
+          "short": "e11a6"
+        },
+        "region": "ap",
+        "cluster": "Mumbai"
+      },
+      "stats": {
+        "puuid": "939a6ad3-69ed-54ed-91f4-f0aeacca1280",
+        "name": "",
+        "tag": "",
+        "team": "939a6ad3-69ed-54ed-91f4-f0aeacca1280",
+        "level": 263,
+        "character": {
+          "id": "5f8d3a7f-467b-97f3-062c-13acf203c006",
+          "name": "Breach"
+        },
+        "tier": 0,
+        "score": 12182,
+        "kills": 40,
+        "deaths": 18,
+        "assists": 3,
+        "shots": {
+          "head": 0,
+          "body": 0,
+          "leg": 0
+        },
+        "damage": {
+          "made": 0,
+          "received": 0
+        }
+      },
+      "teams": {
+        "red": 40,
+        "blue": 40
+      }
+    },
+    {
+      "meta": {
+        "id": "6b4a87b8-04af-4615-b977-637932dd5e11",
+        "map": {
+          "id": "756da597-416b-c0f2-f47b-afbdf28670bc",
+          "name": "Summit"
+        },
+        "version": "release-13.08-shipping-19-5698904",
+        "mode": "Competitive",
+        "started_at": "2026-10-19T17:50:22.486Z",
+        "season": {
+          "id": "d816f426-48ea-f052-117f-9697a155b319",
+          "short": "e11a6"
+        },
+        "region": "ap",
+        "cluster": "Mumbai"
+      },
+      "stats": {
+        "puuid": "939a6ad3-69ed-54ed-91f4-f0aeacca1280",
+        "name": "",
+        "tag": "",
+        "team": "Red",
+        "level": 263,
+        "character": {
+          "id": "569fdd95-4d10-43ab-ca70-79becc718b46",
+          "name": "Sage"
+        },
+        "tier": 15,
+        "score": 4578,
+        "kills": 17,
+        "deaths": 13,
+        "assists": 6,
+        "shots": {
+          "head": 12,
+          "body": 43,
+          "leg": 1
+        },
+        "damage": {
+          "made": 3084,
+          "received": 2227
+        }
+      },
+      "teams": {
+        "red": 13,
+        "blue": 10
+      }
+    }
+  ]
+}
