@@ -16,6 +16,12 @@ then phrases coaching. The LLM never computes stats.
 - **Linked accounts persist.** After `/link` or `my valo id is Name#TAG`, the
   Riot ID is kept in memory; when the cached sample expires it refreshes
   automatically instead of asking for the Riot ID again.
+- **Forgiving ID parsing.** Filler words around the ID are stripped, so
+  `its Wick#aim try`, `try Wick#aim`, `here is Wick#aim` all resolve correctly.
+- **Natural chat voice.** AI replies are written like a person in Discord
+  (short, casual, no report labels like "Evidence:/Inference:"), with exact
+  numbers woven in. The model may only state match counts that appear in the
+  verified context; with no sample loaded it mentions no counts at all.
 
 ## Accuracy contract
 
@@ -62,6 +68,42 @@ Map art, callouts, agents and weapons come from **valorant-api.com**
 super-region + region callout labels like "A Site" / "Mid Window"). Rank names
 are resolved from valorant-api's live competitive-tier set, not a local table.
 
+## Holistic analysis (not just trades)
+
+Insights are ranked by evidence strength (effect × sample × consistency
+across games) and **family-capped**: entry/trade/team/timing all count as one
+"spacing" family, so a coach card shows at most one spacing insight plus
+checks from different families (economy, positioning, map, aim…). The primary
+fix is the strongest proven leak for *that* player — verified live on both
+`Wick#aim` and `Saber#Gold`, whose cards now surface different secondary leaks
+(eco/force rounds, kill-then-die resets).
+
+Dimensions measured from v4 detail:
+
+- **Aim/impact:** damage per kill, dealt/received ratio, weapon-class kill
+  shares (rifle/Operator/pistol/ability), headshot-hit distribution.
+- **Movement/positioning:** kill-then-die reset rounds, late deaths (>60s),
+  post-plant deaths, repeated death callouts, early-death timing.
+- **Game sense/decisions:** team first-blood/first-death round conversion,
+  deaths while numerically ahead, side splits, pistol conversion.
+- **Economy:** full-buy conversion, eco/force leak, pistol rounds, loadouts
+  vs team/opponent averages.
+- **Teamplay:** personal/team/supported trade rates, isolated deaths,
+  teammate-specific trade context (see above).
+- **Ability use:** aggregate casts per round only. Fixture audit showed
+  per-round cast fields are null in v4, so no per-round timing is claimed.
+- **Context normalizers:** agent role (from valorant-api) adjusts
+  opening-duel expectations; lobby percentiles rank the player against the
+  other nine in the same matches; a form trend compares newest vs older
+  detailed games.
+- **VOD references:** evidence cites concrete `Map round Xs` death examples
+  so claims can be checked in a replay.
+
+Known data limits, stated rather than faked: kill-feed snapshots exclude the
+victim (so no view-angle metric is computed), positions are snapshots not
+continuous tracking, and there is no comms/reaction-time/per-death-headshot
+data in v4.
+
 ## Commands
 
 Discord (mention/reply/DM):
@@ -98,16 +140,17 @@ Health: `http://localhost:3000/healthz`
 ## Verify
 
 ```bash
-npm test                          # builds, then node:test (32 tests)
+npm test                          # builds, then node:test (36 tests)
 npm run verify:demo               # offline synthetic invariants
 npm run verify:live               # Wick#aim 20 — real Henrik v4, 20/20 detail expected
 npm run verify:live -- Name#TAG 20
 npm run render -- Wick#aim 20     # offline/live dashboard + heatmaps + OKF into renders/
 ```
 
-Live verification currently passes 20/20 for `Wick#aim`:
-11W-7L-2D, 61% WR (draws excluded), K/D 1.10, ACS 212, ADR 139, KAST 74%,
-survival 32%, team trade rate 20% / supported-death trade rate 36%.
+Example passing live run for `Wick#aim` (Dec 2026; numbers move as new games
+are played): 20/20 detail, 12W-7L-1D, 63% WR (draws excluded), K/D 1.13,
+ACS 212, ADR 140, KAST 74%, survival 33%, team trade rate 19% /
+supported-death trade rate 36%.
 
 ## Deploy (Render / Docker)
 
@@ -138,7 +181,7 @@ See `.env.example`. Notable tuning knobs (all env, no hardcoding):
 - HenrikDev API: `stored-matches` (summaries) + `v4/match` (rounds, kill feed
   with positions, economy). 30 req/min unauthenticated; local limiter stays
   under the provider ceiling.
-- valorant-api.com: maps/callouts, agents, weapons, competitive tiers.
+- valorant-api.com: maps/callouts, agents (incl. roles), weapons, competitive tiers.
 - Everything is in-memory (no DB) by design; state resets on restart and
   linked accounts are re-asked for after a restart, then auto-refreshed.
 
