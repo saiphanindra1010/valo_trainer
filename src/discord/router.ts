@@ -95,11 +95,11 @@ interface ParsedId {
 }
 
 const ID_PREFIX =
-  /^(?:my\s+(?:valo|valorant|riot)\s*id\s*(?:is)?|analyse|analyze|review|link|stats|profile|check|what about|player|riot id|for|of|is|last|\d+|matches?|games?)\s+/i;
+  /^(?:my\s+(?:valo|valorant|riot)\s*id\s*(?:is)?|analyse|analyze|review|link|stats|profile|check|what about|player|riot\s*id|for|of|is|last|\d+|matches?|games?|its|it's|it|try|please|just|here(?:'s)?|this(?:\s+is)?|also|the|user(?:\s+id)?|account)\s+/i;
 
 export function parseRiotId(content: string): ParsedId | null {
   const matches = [
-    ...String(content ?? '').matchAll(/([A-Za-z0-9][A-Za-z0-9 ._-]{1,17})#([A-Za-z0-9]{3,8})/g)
+    ...String(content ?? '').matchAll(/([A-Za-z0-9][A-Za-z0-9 ._'-]{1,18})#([A-Za-z0-9]{3,8})/g)
   ];
   if (!matches.length) return null;
   const match = matches[matches.length - 1];
@@ -108,6 +108,7 @@ export function parseRiotId(content: string): ParsedId | null {
   while (name !== previous) {
     previous = name;
     name = name.replace(ID_PREFIX, '').trim();
+    name = name.replace(/^['’]\s*/, '').trim();
   }
   name = name.replace(/^(?:id|is)\s+/i, '').trim();
   const tag = match[2].trim();

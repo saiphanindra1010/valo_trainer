@@ -8,7 +8,7 @@ process.env.GEMINI_API_KEY = '';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { shouldRespondMessage, handleTextForTests, __linkForTests } = require('../dist/discord/router');
+const { shouldRespondMessage, handleTextForTests, parseRiotId, __linkForTests } = require('../dist/discord/router');
 
 const client = { user: { id: 'bot-1' } };
 
@@ -56,6 +56,24 @@ test('a direct mention or reply to the bot is a valid tag', () => {
 test('DMs work without a literal mention, bot authors never trigger', () => {
   assert.equal(shouldRespondMessage(message({ channel: { isDMBased: () => true } }), client), true);
   assert.equal(shouldRespondMessage(message({ author: { bot: true, id: 'bot-2' } }), client), false);
+});
+
+test('Riot ID parsing strips filler words instead of searching for them', () => {
+  const cases = [
+    ['its Wick#aim try', 'Wick#aim'],
+    ["it's Wick#aim", 'Wick#aim'],
+    ['try Wick#aim', 'Wick#aim'],
+    ['here is Wick#aim', 'Wick#aim'],
+    ["here's Wick#aim please", 'Wick#aim'],
+    ['my valo id is Wick#aim', 'Wick#aim'],
+    ['analyse Wick#aim last 20', 'Wick#aim'],
+    ['Wick#aim', 'Wick#aim'],
+    ['no id here', null]
+  ];
+  for (const [input, expected] of cases) {
+    const parsed = parseRiotId(input);
+    assert.equal(parsed?.raw ?? null, expected, `input: ${input}`);
+  }
 });
 
 test('a tagged casual message does not dump the stat card', async () => {
