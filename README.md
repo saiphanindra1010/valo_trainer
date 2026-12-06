@@ -18,6 +18,14 @@ never calculates, estimates, or invents a number.
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/discord-analysis.png" alt="Discord chat: a user tags Coach Pool to analyse DEMO#1234, the bot replies with summary and coach embeds plus action buttons, then sends the Lotus death map image attachment" width="780">
+</p>
+
+<p align="center">
+  <sub><b>In Discord:</b> one tagged command returns the summary card, the ranked coach fix with buttons, and the actual death-map image as a follow-up attachment.</sub>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/deathzones-abyss.png" alt="Abyss death zones heatmap: death markers on the official minimap with callout counts, deaths-by-area ranking, and killed-by weapon breakdown" width="49%">
   <img src="docs/screenshots/dashboard-saber.png" alt="Coach Pool performance report for Saber#Gold showing a different primary focus and different secondary checks" width="49%">
 </p>
@@ -27,12 +35,11 @@ never calculates, estimates, or invents a number.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/discord-analysis.png" alt="Discord chat: a user tags Coach Pool to analyse DEMO#1234 and the bot replies with a summary embed, a coach embed, and action buttons" width="49%">
-  <img src="docs/screenshots/discord-nextcheck.png" alt="Discord chat: a user asks for the next check and the bot replies with a different-family insight embed about a weak map" width="49%">
+  <img src="docs/screenshots/discord-nextcheck.png" alt="Discord chat: a user asks for the next check and the bot replies with a different-family insight embed about a weak map" width="640">
 </p>
 
 <p align="center">
-  <sub><b>In Discord:</b> tag the bot to analyse a player (left), then ask for the next check to get secondary insights from different families (right), with clickable buttons on every card. Discord shots are rendered from the bot's real embed output on demo data.</sub>
+  <sub><b>Next check:</b> secondary insights come from different families (here, a map leak) rather than repeating the main fix. Discord shots are rendered from the bot's real embed output on demo data.</sub>
 </p>
 
 <p align="center">
