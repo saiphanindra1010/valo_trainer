@@ -9,6 +9,10 @@ function wrText(value: number | null): string {
   return value === null ? 'no decided games' : `${value}%`;
 }
 
+function pctText(value: number | null): string {
+  return value === null ? 'not enough data' : `${value}%`;
+}
+
 function record(s: PlayerSummary): string {
   return `${s.wins}W-${s.losses}L${s.draws ? `-${s.draws}D` : ''}${s.unknowns ? ` (${s.unknowns} unknown)` : ''}`;
 }
@@ -56,21 +60,26 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
     const { firstBloods, firstDeaths, duels, winRate } = a.opening;
     if (winRate <= 42 || firstDeaths - firstBloods >= 3) {
       const confidence = confidenceFor(duels, 50 - winRate, 20, 20);
+      const teamOpenings = a.team.openingFirstBloods + a.team.openingFirstDeaths;
+      const teamShare = a.team.openingFirstDeaths > 0 ? pct(firstDeaths, a.team.openingFirstDeaths) : null;
+      const teamLeaking = a.team.openingWinRate !== null && a.team.openingWinRate <= 45;
       insights.push(
         baseInsight({
           id: 'entry',
           category: 'entry',
           title: 'Fix first contact',
-          claim: `You are losing the opening duel: ${firstBloods} first bloods to ${firstDeaths} first deaths (${winRate}% over ${duels} openings).`,
+          claim: `You are losing the opening duel: ${firstBloods} first bloods to ${firstDeaths} first deaths (${winRate}% over ${duels} openings). Your team is ${a.team.openingFirstBloods}-${a.team.openingFirstDeaths} on openings (${wrText(a.team.openingWinRate)}).`,
           evidence: [
             `${firstBloods} first bloods / ${firstDeaths} first deaths in ${dsample}`,
-            a.opening.perRound !== null ? `${a.opening.perRound} first bloods per round` : 'opening rate tracked',
+            `Team first bloods / first deaths: ${a.team.openingFirstBloods} / ${a.team.openingFirstDeaths} over ${teamOpenings} team openings`,
+            teamShare !== null ? `You took ${teamShare}% of your team's first deaths` : 'Team opening share tracked',
             a.trades.kills ? `${a.trades.kills} trade kills` : `${a.trades.tradedDeaths} of your deaths were traded`
           ],
-          inference:
-            'This is an entry pattern, not proof that your aim is bad. Your first contact is either being lost or not being traded.',
+          inference: teamLeaking
+            ? 'First-contact structure is leaking for the team, not just for you. Your openings and your team openings are both under water, so fix the group entry timing before changing individual aim routine.'
+            : 'This is an entry pattern, not proof that your aim is bad. Your first contact is either being lost or not being traded, while the team opening record is closer to even.',
           drill:
-            'Next 3 games: take first contact only with a flash, drone or a teammate within trade distance. If you are not the entry, hold the second angle and trade instead of peeking first.',
+            'Next 3 games: take first contact only with a flash, drone or a teammate within trade distance. If you are not the entry, hold the second angle and trade instead of peeking first. On attack, send utility first and enter as a pair.',
           metric: 'Win 50% of your next 10 opening duels, or cut first deaths by 30%.',
           confidence,
           sample,
@@ -80,27 +89,76 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
     }
   }
 
-  // 2) Untraded deaths: evidence of isolated fights, not a vague "positioning" claim.
+  // 2) Team trades: separate "your spacing" from "nobody is trading".
+  if (a && a.team.deathsWithSupport >= 12 && a.team.supportedDeathTradePct !== null) {
+    const supported = a.team.deathsWithSupport;
+    const untradedSupport = a.team.supportedDeathsUntraded;
+    if (a.team.supportedDeathTradePct <= 45 && untradedSupport >= 6) {
+      const teamPct = a.team.supportedDeathTradePct;
+      const confidence = confidenceFor(supported, 50 - teamPct, 25, 20);
+      const nearbyLine =
+        a.team.playerNearbyDeaths > 0
+          ? `${a.team.playerNearbyTrades} of ${a.team.playerNearbyDeaths} teammate deaths near you were traded by you (${pctText(
+              a.team.playerNearbyTradePct
+            )})`
+          : 'No teammate death had you within support range';
+      insights.push(
+        baseInsight({
+          id: 'team-trade',
+          category: 'team',
+          title: 'Tighten team trades',
+          claim: `Your team traded only ${a.team.supportedDeathsTraded} of ${supported} deaths where another teammate was alive within support range (${teamPct}%).`,
+          evidence: [
+            `${untradedSupport} supported deaths went untraded`,
+            `Team-wide trade rate: ${a.team.tradedDeaths}/${a.team.tradeDeaths} (${pctText(a.team.tradedPct)})`,
+            `Teammate-only trade rate: ${a.team.teammateTradedDeaths}/${a.team.teammateDeaths} (${pctText(
+              a.team.teammateTradedPct
+            )})`,
+            nearbyLine,
+            `Team openings: ${a.team.openingFirstBloods}-${a.team.openingFirstDeaths} (${wrText(
+              a.team.openingWinRate
+            )})`
+          ],
+          inference:
+            'The team is often close enough to trade but does not convert it. That points to spacing, comms and swing timing as a group problem, not a single player rushing.',
+          drill:
+            'Next 3 games: when a teammate takes contact, the nearest player calls "trade" and swings within 5 seconds instead of holding the same angle. Play one swing apart, not stacked on the same corner. After a teammate dies, the second player takes the killer\'s last known position immediately.',
+          metric: 'Trade at least 55% of supported deaths over the next 15 team deaths.',
+          confidence,
+          sample,
+          score: 42 + (55 - teamPct) * 0.9 + Math.min(supported, 25) * 0.3
+        })
+      );
+    }
+  }
+
+  // 3) Untraded deaths: evidence of isolated fights, not a vague "positioning" claim.
   if (a && a.trades.deaths >= 10 && a.trades.tradedPct !== null) {
     const untraded = a.trades.deaths - a.trades.tradedDeaths;
     const untradedPct = 100 - a.trades.tradedPct;
     if (untradedPct >= 55) {
       const confidence = confidenceFor(a.trades.deaths, untradedPct - 45, 25, 20);
+      const teamTradeLow = a.team.tradedPct !== null && a.team.tradedPct <= 45;
+      const supportUntraded = a.team.supportedDeathsUntraded;
       insights.push(
         baseInsight({
           id: 'trade',
           category: 'trade',
           title: 'Play for the trade',
-          claim: `${untraded} of your ${a.trades.deaths} recorded deaths went untraded (${untradedPct}%).`,
+          claim: `${untraded} of your ${a.trades.deaths} recorded deaths went untraded (${untradedPct}%). Your team's overall trade rate is ${pctText(
+            a.team.tradedPct
+          )} (${a.team.tradedDeaths}/${a.team.tradeDeaths}).`,
           evidence: [
             `${a.trades.tradedDeaths} deaths traded, ${untraded} untraded`,
             `${a.trades.kills} trade kills for you`,
+            `${a.team.deathsWithSupport} team deaths had a teammate in support range; ${supportUntraded} of those went untraded`,
             `${dsample}, ${a.detailDeaths} deaths with v4 detail`
           ],
-          inference:
-            'You are often dying in fights your team cannot immediately punish. That is a spacing and timing problem more than an aim problem.',
+          inference: teamTradeLow
+            ? 'Your team is also slow to trade, so this is not only your positioning. Treat it as a group spacing problem: you and your teammates are not close enough to punish the same fight.'
+            : 'You are often dying in fights your team cannot immediately punish. That is a spacing and timing problem more than an aim problem.',
           drill:
-            'Next 3 games: play within five seconds of a teammate. When they take contact, swing with them. Do not hold a solo lane or dry-peek a second angle after a kill.',
+            'Next 3 games: play within five seconds of a teammate. When they take contact, swing with them. Do not hold a solo lane or dry-peek a second angle after a kill. If you are the second player, pre-aim the killer\'s last position and swing immediately after your teammate dies.',
           metric: 'Get untraded deaths below 55% over your next 10 deaths.',
           confidence,
           sample,
@@ -110,7 +168,7 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
     }
   }
 
-  // 3) Economy conversion. Round-level data, so this is strong evidence when it triggers.
+  // 4) Economy conversion. Round-level data, so this is strong evidence when it triggers.
   if (a && a.economy.full.rounds >= 8 && a.economy.ecoForce.rounds >= 5) {
     const full = a.economy.full;
     const eco = a.economy.ecoForce;
@@ -297,21 +355,29 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
   if (a && a.detailDeaths >= 12 && s.timing.earlyDeathPct !== null && s.timing.earlyDeathPct >= 45) {
     const early = s.timing.earlyDeathPct;
     const avg = s.timing.avgDeathSec;
+    const mostlyIsolated = a.team.isolatedPct !== null && a.team.isolatedPct >= 55;
     insights.push(
       baseInsight({
         id: 'timing',
         category: 'timing',
         title: 'Stop the early death',
-        claim: `${early}% of your recorded deaths happen before 30 seconds (average death at ${avg ?? '?'}s).`,
+        claim: `${early}% of your recorded deaths happen before 30 seconds (average death at ${avg ?? '?'}s). ${
+          a.team.isolatedPct !== null ? `${a.team.isolatedPct}% of your enemy deaths had no teammate within support range.` : ''
+        }`.trim(),
         evidence: [
           `${s.timing.sampleDeaths} deaths with timestamps across ${s.timing.sampleGames} detailed matches`,
           `Average time of death ${avg ?? '?'}s`,
-          `${a.opening.firstDeaths} first deaths, ${a.opening.firstBloods} first bloods`
+          `${a.opening.firstDeaths} first deaths, ${a.opening.firstBloods} first bloods`,
+          `${a.team.deathsWithSupport} team deaths had a teammate in support range; ${a.team.supportedDeathsUntraded} of those went untraded`,
+          `Team trade rate ${pctText(a.team.tradedPct)}`
         ],
-        inference:
-          'This is a timing and positioning pattern. You are taking fights before your team can support or trade them.',
+        inference: mostlyIsolated
+          ? 'Your early deaths are usually isolated: no living teammate was within support range at the kill snapshot. That is a spacing/timing pattern, not proof that you are rushing every round.'
+          : a.team.supportedDeathsUntraded >= 5
+            ? 'Your early deaths often happen with a teammate nearby, but the team does not convert the trade. The leak is group spacing and swing timing, not just your individual peek.'
+            : 'This is a timing and positioning pattern. You are taking fights before your team can support or trade them.',
         drill:
-          'For the next 3 games, play the first 30 seconds behind utility or a teammate. No solo peek before your sentinel or initiator has set up. If you are entrying, go with a flash or drone.',
+          'For the next 3 games, play the first 30 seconds within trade distance of one teammate. If you take first contact, call it immediately so the nearest player can swing. Do not dry-peek a solo angle before your sentinel or initiator has set up.',
         metric: 'Cut early deaths below 35% over your next 10 recorded deaths.',
         confidence: confidenceFor(s.timing.sampleDeaths, early - 35, 25, 15),
         sample,

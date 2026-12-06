@@ -28,7 +28,11 @@ export const config = {
   detailMatches: int('DETAIL_MATCHES', hasHenrikKey ? 20 : 10, 1, 20),
   maxMatches: int('MAX_MATCHES', 100, 5, 100),
   requestTimeoutMs: int('REQUEST_TIMEOUT_MS', 20000, 3000, 60000),
-  listCacheTtlMs: int('LIST_CACHE_TTL_MS', 10 * 60 * 1000, 60 * 1000, 24 * 60 * 60 * 1000)
+  listCacheTtlMs: int('LIST_CACHE_TTL_MS', 10 * 60 * 1000, 60 * 1000, 24 * 60 * 60 * 1000),
+  /** World units: roughly one swing/trade distance on a Valorant map. */
+  supportRadius: int('SUPPORT_RADIUS', 1500, 250, 10000),
+  /** Milliseconds after a death in which a kill counts as the trade. */
+  tradeWindowMs: int('TRADE_WINDOW_MS', 5000, 500, 20000)
 };
 
 export function assertDiscordConfig(): void {

@@ -1,5 +1,6 @@
 import { AgentRecord, FetchResult, LiteMatch, MapRecord, PlayerSummary } from '../data/types';
 import { AdvancedStats, CoachPlan, Insight } from '../analytics/types';
+import { config } from '../config';
 
 export interface MapReport extends MapRecord {
   detailGames: number;
@@ -58,6 +59,9 @@ export interface DashboardReport {
   killWeapons: AdvancedStats['killWeapons'];
   callouts: AdvancedStats['callouts'];
   firstDeathCallouts: AdvancedStats['firstDeathCallouts'];
+  team: AdvancedStats['team'] | null;
+  supportRadius: number;
+  tradeWindowMs: number;
   insights: Insight[];
   primary: Insight | null;
   nextChecks: Insight[];
@@ -133,7 +137,7 @@ function rowFor(m: LiteMatch): MatchRow {
     team: m.team ?? 'unknown',
     roundScores: m.roundScores ?? null,
     hasDetail: !!d,
-    detailDeaths: d?.deaths.length ?? 0,
+    detailDeaths: d ? d.deaths.length + d.selfDeaths.length : 0,
     firstBloods: d?.firstBloods ?? null,
     firstDeaths: d?.firstDeaths ?? null,
     tradedDeaths: d?.tradedDeaths ?? null,
@@ -199,6 +203,9 @@ export function buildDashboard(
     killWeapons: advanced?.killWeapons ?? [],
     callouts: advanced?.callouts ?? [],
     firstDeathCallouts: advanced?.firstDeathCallouts ?? [],
+    team: advanced?.team ?? null,
+    supportRadius: config.supportRadius,
+    tradeWindowMs: config.tradeWindowMs,
     insights: plan.insights,
     primary: plan.primary,
     nextChecks: plan.nextChecks,

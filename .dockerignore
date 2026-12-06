@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.git
+renders
+*.log
+*.pid
+dashboard-*.html
+heatmap-*.png
+bot*.log
+test-svg2.js

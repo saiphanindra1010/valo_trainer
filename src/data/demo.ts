@@ -187,9 +187,19 @@ function buildDemoDetail(
   const killWeaponCounts = new Map<string, number>();
   let firstBloods = 0;
   let firstDeaths = 0;
+  let teamFirstBloods = 0;
+  let teamFirstDeaths = 0;
   let tradeKills = 0;
   let tradedDeaths = 0;
   let untradedDeaths = 0;
+  let teammateDeaths = 0;
+  let teammateTradedDeaths = 0;
+  let deathsWithSupport = 0;
+  let supportedDeathsTraded = 0;
+  let supportedDeathsUntraded = 0;
+  let playerNearbyDeaths = 0;
+  let playerNearbyTrades = 0;
+  let isolatedDeaths = 0;
   let plants = 0;
   let defuses = 0;
   let clutches = 0;
@@ -206,6 +216,7 @@ function buildDemoDetail(
       r === 0 || r === 12 ? 'pistol' : pick(rand, BUY_PLAN);
     const teamLoadout = loadoutFor(buyType);
     const myLoadout = teamLoadout - Math.floor(rand() * 250);
+    const enemyLoadout = Math.max(0, teamLoadout + Math.round((rand() - 0.5) * 500));
     buyStats[buyType].rounds += 1;
     if (won) buyStats[buyType].wins += 1;
     if (side === 'attack') {
@@ -222,6 +233,33 @@ function buildDemoDetail(
     const firstBlood = myKills > 0 && rand() < 0.16;
     const firstDeath = myDeaths === 1 && !firstBlood && rand() < 0.18;
     const deathTraded = myDeaths === 1 && rand() < 0.45;
+    if (firstBlood) teamFirstBloods += 1;
+    if (firstDeath) teamFirstDeaths += 1;
+    if (myDeaths === 1) {
+      const support = deathTraded || rand() < 0.35;
+      if (support) {
+        deathsWithSupport += 1;
+        if (deathTraded) supportedDeathsTraded += 1;
+        else supportedDeathsUntraded += 1;
+      } else {
+        isolatedDeaths += 1;
+      }
+    }
+    if (rand() < 0.55) {
+      teammateDeaths += 1;
+      const mateTraded = rand() < 0.45;
+      if (mateTraded) teammateTradedDeaths += 1;
+      const support = mateTraded || rand() < 0.35;
+      if (support) {
+        deathsWithSupport += 1;
+        if (mateTraded) supportedDeathsTraded += 1;
+        else supportedDeathsUntraded += 1;
+      }
+      if (rand() < 0.55) {
+        playerNearbyDeaths += 1;
+        if (rand() < 0.4) playerNearbyTrades += 1;
+      }
+    }
     killsTotal += myKills;
     deathsTotal += myDeaths;
     assistsTotal += myAssists;
@@ -283,6 +321,7 @@ function buildDemoDetail(
       side,
       buyType,
       teamLoadout,
+      enemyLoadout,
       myLoadout,
       myKills,
       myDeaths,
@@ -309,6 +348,23 @@ function buildDemoDetail(
 
   const red = team === 'red' ? roundsWon : roundsLost;
   const blue = team === 'red' ? roundsLost : roundsWon;
+  const teamDeaths = deathsTotal + teammateDeaths;
+  const teamTraded = tradedDeaths + teammateTradedDeaths;
+  const mateNames = ['Nova', 'Echo', 'Rift', 'Glow'];
+  const mateBaseDeaths = Math.floor(teammateDeaths / mateNames.length);
+  const mateBaseSupport = Math.floor(deathsWithSupport / mateNames.length);
+  const teammates = mateNames.map((name, index) => ({
+    puuid: `demo-mate-${index + 1}`,
+    name,
+    agent: pick(rand, AGENTS),
+    kills: Math.floor(rand() * 18),
+    deaths: mateBaseDeaths + (index === 0 ? teammateDeaths % mateNames.length : 0),
+    assists: Math.floor(rand() * 12),
+    deathsWithSupport: mateBaseSupport + (index === 0 ? deathsWithSupport % mateNames.length : 0),
+    supportedDeathsTraded: Math.floor(rand() * Math.max(1, supportedDeathsTraded)),
+    deathsNearPlayer: Math.floor(playerNearbyDeaths / mateNames.length),
+    playerTrades: Math.floor(playerNearbyTrades / mateNames.length)
+  }));
 
   return {
     matchId,
@@ -320,6 +376,25 @@ function buildDemoDetail(
     sideSplit,
     firstBloods,
     firstDeaths,
+    teamFirstBloods,
+    teamFirstDeaths,
+    teamTrades: {
+      deaths: teamDeaths,
+      tradedDeaths: teamTraded,
+      untradedDeaths: teamDeaths - teamTraded,
+      tradeKills: tradeKills + teammateTradedDeaths,
+      teammateDeaths,
+      teammateTradedDeaths
+    },
+    teamSupport: {
+      deathsWithSupport,
+      supportedDeathsTraded,
+      supportedDeathsUntraded,
+      playerNearbyDeaths,
+      playerNearbyTrades,
+      isolatedDeaths
+    },
+    teammates,
     tradeKills,
     tradedDeaths,
     untradedDeaths,
@@ -329,6 +404,7 @@ function buildDemoDetail(
     clutches,
     aces,
     deaths,
+    selfDeaths: [],
     killWeapons: [...killWeaponCounts.entries()]
       .map(([weapon, kills]) => ({ weapon, kills }))
       .sort((a, b) => b.kills - a.kills || a.weapon.localeCompare(b.weapon)),

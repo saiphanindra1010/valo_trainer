@@ -3,16 +3,22 @@ services:
     name: kill-bill-valo
     runtime: docker
     plan: free
-    healthCheckPath: /
+    healthCheckPath: /healthz
     autoDeploy: true
     envVars:
       - key: DISCORD_TOKEN
         sync: false
       - key: DISCORD_CLIENT_ID
         sync: false
+      - key: DISCORD_GUILD_ID
+        sync: false
       - key: ANALYSIS_CHANNEL_ID
         sync: false
       - key: HENRIK_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
         sync: false
       - key: PORT
         value: "3000"

@@ -137,6 +137,18 @@ test('AI context carries null win rate as plain language, never null%', () => {
   assert.match(context, /no decided games/i);
   assert.ok(!/null%/i.test(context));
   assert.ok(!/NaN/.test(context));
+  assert.match(context, /like a person in chat/i);
+  assert.ok(!/Label inference/i.test(context), 'chat replies must not use robotic report labels');
+});
+
+test('AI prompt sounds human and never invents match counts', () => {
+  const { SYSTEM_PROMPT } = require('../dist/ai/prompt');
+  assert.match(SYSTEM_PROMPT, /like a chat reply/i);
+  assert.ok(!SYSTEM_PROMPT.includes('write "Inference:"'), 'prompt must not force report-style labels');
+  assert.ok(!/3-game/i.test(SYSTEM_PROMPT), 'prompt must not plant a sample size the model can echo');
+  assert.match(SYSTEM_PROMPT, /mention no match counts/i);
+  const noSample = buildAiContext('hello', null, null, null, null);
+  assert.match(noSample, /mention any match counts/i);
 });
 
 test('Discord summary renders draws without null placeholders', () => {

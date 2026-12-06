@@ -136,8 +136,8 @@ function calloutSvg(
   }));
   const placed: typeof obstacles = [];
   for (const item of active) {
-    const text = `${normalizeText(item.name, 18)} ${item.count}`;
-    const w = Math.round(18 + text.length * 6.5);
+    const text = `${normalizeText(item.name, 26)} ${item.count}`;
+    const w = Math.round(18 + text.length * 6.8);
     const h = 22;
     const candidates: typeof obstacles = [];
     for (const distance of [10, 30, 52, 74]) {

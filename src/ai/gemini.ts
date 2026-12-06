@@ -66,6 +66,27 @@ function advancedBlock(a: AdvancedStats): string {
     `Trades: ${a.trades.tradedDeaths} traded deaths, ${a.trades.untradedDeaths} untraded deaths, ${pct(
       a.trades.tradedPct
     )} traded; ${a.trades.kills} trade kills.`,
+    `Team context: ${a.team.tradedDeaths}/${a.team.tradeDeaths} team deaths traded (${pct(
+      a.team.tradedPct
+    )}); teammate-only ${a.team.teammateTradedDeaths}/${a.team.teammateDeaths} (${pct(
+      a.team.teammateTradedPct
+    )}). ${a.team.deathsWithSupport} team deaths had a living teammate within support range; ${a.team.supportedDeathsTraded} were traded and ${a.team.supportedDeathsUntraded} were not (${pct(
+      a.team.supportedDeathTradePct
+    )}). You were within support range for ${a.team.playerNearbyDeaths} teammate deaths and traded ${a.team.playerNearbyTrades} (${pct(
+      a.team.playerNearbyTradePct
+    )}). ${a.team.isolatedDeaths} of your enemy deaths were isolated (${pct(
+      a.team.isolatedPct
+    )}). Team openings ${a.team.openingFirstBloods}-${a.team.openingFirstDeaths} (${pct(
+      a.team.openingWinRate
+    )}). Average team loadout ${num(a.team.avgLoadout)} vs opponent ${num(a.team.opponentAvgLoadout)}.`,
+    `Teammates: ${
+      a.team.mates
+        .map(
+          (m) =>
+            `${m.name} (${m.agent}) ${m.kills}/${m.deaths}/${m.assists} across ${m.games}G; supported deaths ${m.deathsWithSupport}, traded ${m.supportedDeathsTraded}; your proximity ${m.deathsNearPlayer} deaths, you traded ${m.playerTrades}`
+        )
+        .join('; ') || 'n/a'
+    }. Positions are kill-feed snapshots only, not continuous tracking.`,
     `Attack side ${a.sides.attack.wins}-${a.sides.attack.losses} (${pct(a.sides.attack.wr)}). Defense side ${
       a.sides.defense.wins
     }-${a.sides.defense.losses} (${pct(a.sides.defense.wr)}).`,
@@ -100,7 +121,7 @@ export function buildAiContext(
     return [
       'NO PLAYER SAMPLE LOADED.',
       `User said: "${input}"`,
-      'Answer general Valorant questions normally. Do not ask for a Riot ID unless the user wants personal analysis. Never invent personal stats.'
+      'Answer general Valorant questions normally and casually, like a person in chat. Do not mention any match counts or personal stats at all, because no sample is loaded. Do not ask for a Riot ID unless the user wants personal analysis. Never invent personal stats.'
     ].join('\n');
   }
 
@@ -127,7 +148,9 @@ export function buildAiContext(
           (d) =>
             `${d.weapon ?? 'unknown'} at ${d.callout ?? 'unlabeled'} round ${d.round} at ${Math.round(
               d.timeInRoundMs / 1000
-            )}s`
+            )}s; nearest teammate ${d.nearestTeammate ? `${d.nearestTeammate.name} ${d.nearestTeammate.distance}u` : 'none in feed'}, support-range teammates ${d.teammatesInSupportRange ?? '?'}, ${
+              d.teammatesAlive ?? '?'
+            } teammates alive${d.unavengedWithSupport ? ', untraded with support nearby' : ''}`
         )
         .join(' | ');
       return `${m.map} ${m.agent}: ${deaths}`;
@@ -163,7 +186,7 @@ export function buildAiContext(
     'DEATH EXAMPLES (exact v4, no headshot-death field):',
     deathExamples || 'n/a',
     `User said: "${input}"`,
-    'Answer in 3-6 short lines. Cite exact numbers from this context. Label inference. Give one action and one metric when coaching.'
+    'Answer like a person in chat, not a report: 2-5 short casual sentences, exact numbers from this context woven in naturally, your honest read on why the pattern is happening (you vs the team vs the map), and one concrete thing to try next. No labels, no lists, no headers, no filler openers. Only mention match counts exactly as stated above.'
   ].join('\n');
 }
 
@@ -193,7 +216,7 @@ export async function generateNlpReply(
       const result = await model.generateContent({
         contents,
         systemInstruction: SYSTEM_PROMPT,
-        generationConfig: { temperature: 0.65, topP: 0.9, topK: 40, maxOutputTokens: 850 }
+        generationConfig: { temperature: 0.75, topP: 0.9, topK: 40, maxOutputTokens: 850 }
       });
       const text = result.response.text()?.trim();
       if (text) return text.slice(0, 1900);

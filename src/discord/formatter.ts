@@ -59,6 +59,9 @@ function timingLines(s: PlayerSummary, a: AdvancedStats | null): string {
     lines.push(
       `Opening duels **${a.opening.winRate ?? '—'}%** (${a.opening.firstBloods} FB / ${a.opening.firstDeaths} FD) · traded deaths **${a.trades.tradedPct ?? '—'}%**`
     );
+    lines.push(
+      `Team trades **${a.team.tradedPct ?? '—'}%** (${a.team.tradedDeaths}/${a.team.tradeDeaths}) · supported deaths traded **${a.team.supportedDeathTradePct ?? '—'}%** (${a.team.supportedDeathsTraded}/${a.team.deathsWithSupport}) · your isolated deaths **${a.team.isolatedPct ?? '—'}%**`
+    );
   }
   return lines.join('\n');
 }
@@ -130,13 +133,13 @@ export function insightEmbed(res: FetchResult, insight: Insight, heading = 'The 
     .setTitle(clip(`${heading} — ${res.riotId}`, 256))
     .setDescription(clip(insight.claim, 4096))
     .addFields(
-      { name: 'Evidence', value: clip(insight.evidence.map((e) => `• ${e}`).join('\n'), 1024) },
-      { name: 'Inference', value: clip(insight.inference, 1024) },
-      { name: 'Drill', value: clip(insight.drill, 1024) },
-      { name: 'Metric', value: clip(insight.metric, 1024) },
+      { name: 'What I see', value: clip(insight.evidence.map((e) => `• ${e}`).join('\n'), 1024) },
+      { name: 'Why I think so', value: clip(insight.inference, 1024) },
+      { name: 'Try this', value: clip(insight.drill, 1024) },
+      { name: "How we'll know it's working", value: clip(insight.metric, 1024) },
       {
-        name: 'Confidence / sample',
-        value: `${insight.confidence} · ${insight.sample}${res.isDemo ? ' · synthetic demo data' : ''}`
+        name: 'How sure / sample',
+        value: `${insight.confidence} confidence · ${insight.sample}${res.isDemo ? ' · synthetic demo data' : ''}`
       }
     )
     .setFooter({ text: BRAND })
@@ -162,7 +165,7 @@ export function helpEmbed(): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(RED)
     .setTitle('Coach Pool')
-    .setDescription('A data-first Valorant coach. Mention me or use the analysis channel.')
+    .setDescription('A data-first Valorant coach. Mention me, reply to me, or DM me — plain channel messages stay silent.')
     .addFields(
       {
         name: 'Load your games',
@@ -184,11 +187,11 @@ export function helpEmbed(): EmbedBuilder {
 }
 
 export function wakeText(): string {
-  return 'Awake. Send `Name#TAG` or `/link`, and give me a few seconds to pull the sample.';
+  return 'awake. send `Name#TAG` or use `/link`, and give me a few seconds to pull your games.';
 }
 
 export function notLinkedHint(): string {
-  return 'No sample loaded for you yet. Send `my valo id is Name#TAG` or use `/link`.';
+  return "haven't got your games yet. drop your id like `my valo id is Name#TAG` (or use `/link`) and I'll pull them.";
 }
 
 export function plain(text: string): string {

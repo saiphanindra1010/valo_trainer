@@ -8,17 +8,21 @@ import {
   MatchDetail,
   MatchOutcome,
   RoundDetail,
-  Side
+  Side,
+  TeamSupportDetail,
+  TeamTradeDetail,
+  TeammateContext
 } from './types';
 import { normalizeMode, queueClass } from './modes';
-import { getMapMeta, nearestCallout, rankNameFromTier, MAX_CALLOUT_DISTANCE } from './valorantApi';
+import { getMapMeta, nearestCallout, rankNameForTier, MAX_CALLOUT_DISTANCE } from './valorantApi';
 import type { MapMeta } from './mapTypes';
 
 const BASE = 'https://api.henrikdev.xyz';
 const AFFINITIES = ['ap', 'eu', 'na', 'kr', 'latam', 'br'] as const;
 const PAGE_SIZE = 20;
 const DETAIL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const TRADE_WINDOW_MS = 5000;
+const TRADE_WINDOW_MS = config.tradeWindowMs;
+const SUPPORT_RADIUS = config.supportRadius;
 const HALF_ROUNDS = 12;
 const OVERTIME_START = 24;
 /**
@@ -246,9 +250,20 @@ export function parseOutcome(
 ): { won: boolean | null; rounds?: number; red?: number; blue?: number } {
   const teamKey = String(team ?? '').toLowerCase();
   if (!teams || (teamKey !== 'red' && teamKey !== 'blue')) return { won: null };
-  const red = teams.red;
-  const blue = teams.blue;
-  if (typeof red === 'number' && typeof blue === 'number' && red >= 0 && blue >= 0) {
+  const rawRed = teams.red;
+  const rawBlue = teams.blue;
+  const red = Number(rawRed);
+  const blue = Number(rawBlue);
+  if (
+    rawRed !== undefined &&
+    rawRed !== null &&
+    rawBlue !== undefined &&
+    rawBlue !== null &&
+    Number.isFinite(red) &&
+    Number.isFinite(blue) &&
+    red >= 0 &&
+    blue >= 0
+  ) {
     return {
       won: red === blue ? null : teamKey === 'red' ? red > blue : blue > red,
       rounds: red + blue,
@@ -261,8 +276,12 @@ export function parseOutcome(
     const rw = Number(side.rounds_won);
     const rl = Number(side.rounds_lost);
     const rounds = Number.isFinite(rw) && Number.isFinite(rl) ? rw + rl : undefined;
-    if (typeof side.has_won === 'boolean') return { won: side.has_won, rounds };
-    if (Number.isFinite(rw) && Number.isFinite(rl)) return { won: rw === rl ? null : rw > rl, rounds };
+    // Check the round score before `has_won`. Some payloads set has_won=false
+    // for both sides of a draw, which must never become two losses.
+    if (Number.isFinite(rw) && Number.isFinite(rl)) {
+      return { won: rw === rl ? null : rw > rl, rounds };
+    }
+    if (typeof side.has_won === 'boolean') return { won: side.has_won, rounds: undefined };
   }
   return { won: null };
 }
@@ -282,7 +301,9 @@ export function parseStoredMatch(item: any): LiteMatch | null {
   // A stored-match row with no combat stats is a bad/empty row, not a game.
   if (kills + deaths + assists === 0 && !outcome.rounds) return null;
   const rounds = outcome.rounds;
-  const isRemake = queueClass(mode) === 'standard' && rounds !== undefined && rounds > 0 && rounds <= 4;
+  // A remake can be recorded as 0-0 before any round is played, so include
+  // zero here. Counting it would create a phantom game with no rounds.
+  const isRemake = queueClass(mode) === 'standard' && rounds !== undefined && rounds <= 4;
   return {
     id,
     map: pickMap(meta),
@@ -314,7 +335,9 @@ export function parseStoredMatch(item: any): LiteMatch | null {
         ? { red: outcome.red, blue: outcome.blue }
         : undefined,
     tier: Number.isFinite(Number(stats.tier)) ? Number(stats.tier) : null,
-    rank: rankNameFromTier(stats.tier),
+    // Resolved asynchronously from valorant-api after parsing, so a rank name
+    // never comes from a hardcoded local table.
+    rank: null,
     isRemake,
     detail: null,
     deathsDetail: []
@@ -344,6 +367,23 @@ function normalizeList(items: any[], excluded: Map<string, ExcludedMode>): LiteM
   return out;
 }
 
+/** Fill rank names from valorant-api's current tier set, never a local table. */
+async function resolveRankNames(matches: LiteMatch[]): Promise<void> {
+  const tiers = [...new Set(matches.map((m) => m.tier).filter((t): t is number => typeof t === 'number'))];
+  if (!tiers.length) return;
+  const names = new Map<number, string | null>();
+  await Promise.all(
+    tiers.map(async (tier) => {
+      names.set(tier, await rankNameForTier(tier).catch(() => null));
+    })
+  );
+  for (const match of matches) {
+    if (typeof match.tier !== 'number') continue;
+    const name = names.get(match.tier);
+    if (name) match.rank = name;
+  }
+}
+
 async function fetchAffinity(
   affinity: string,
   name: string,
@@ -366,9 +406,15 @@ async function fetchAffinity(
       seen.add(match.id);
       matches.push(match);
     }
-    if (items.length < PAGE_SIZE || page * PAGE_SIZE >= total) break;
+    // A short page does not mean the end: the provider can return fewer rows
+    // than PAGE_SIZE (or many filtered non-standard rows), so keep paging
+    // until the reported total is covered or the page bound is hit. Stopping
+    // early here is how a "20 games" pull once came back as a tiny sample.
+    if (total > 0 && page * PAGE_SIZE >= total) break;
   }
-  return { matches: matches.slice(0, size), excluded: [...excluded.values()], total };
+  const limited = matches.slice(0, size);
+  await resolveRankNames(limited).catch(() => undefined);
+  return { matches: limited, excluded: [...excluded.values()], total };
 }
 
 function sumAbilityCasts(casts: any): number {
@@ -483,21 +529,40 @@ function computeTrades(
   kills: any[],
   myPuuid: string,
   myTeam: string
-): { trades: TradeInfo; tradedDeaths: number; untradedDeaths: number; tradeKills: number } {
+): {
+  trades: TradeInfo;
+  tradedDeaths: number;
+  untradedDeaths: number;
+  tradeKills: number;
+  teamTrades: TeamTradeDetail;
+} {
   const teammatePuids = new Set<string>();
+  const teamPuids = new Set<string>();
   for (const k of kills) {
     for (const p of [k.killer, k.victim, ...(k.assistants ?? [])]) {
-      if (p?.puuid && p?.team && String(p.team).toLowerCase() === myTeam) teammatePuids.add(String(p.puuid));
+      if (p?.puuid && p?.team && String(p.team).toLowerCase() === myTeam) {
+        teammatePuids.add(String(p.puuid));
+        teamPuids.add(String(p.puuid));
+      }
     }
   }
   // The kill feed contains every participant, so the deeper player list is not
   // strictly necessary. Remove ourselves from the teammate set.
   teammatePuids.delete(myPuuid);
+  teamPuids.add(myPuuid);
   const tradedDeathsByRound = new Map<number, boolean>();
   const tradeKillsByRound = new Map<number, number>();
   let tradedDeaths = 0;
   let untradedDeaths = 0;
   let tradeKills = 0;
+  const teamTrades: TeamTradeDetail = {
+    deaths: 0,
+    tradedDeaths: 0,
+    untradedDeaths: 0,
+    tradeKills: 0,
+    teammateDeaths: 0,
+    teammateTradedDeaths: 0
+  };
 
   for (const r of rounds) {
     const roundId = Number(r.id ?? 0);
@@ -545,13 +610,242 @@ function computeTrades(
     }
     if (roundTradeKills) tradeKillsByRound.set(roundId, roundTradeKills);
     tradeKills += roundTradeKills;
+
+    // Team context. A player death can look "untraded" simply because the team
+    // trade is late or nobody is near. Measuring the whole team separately lets
+    // the coach distinguish "you are isolated" from "your team is not trading".
+    const teamDeaths = roundKills.filter((k) => teamPuids.has(String(k.victim?.puuid ?? '')));
+    for (const death of teamDeaths) {
+      const deathTime = Number(death.time_in_round_in_ms ?? 0);
+      const victimPuuid = String(death.victim?.puuid ?? '');
+      const killerPuuid = String(death.killer?.puuid ?? '');
+      const traded = roundKills.some((k) => {
+        const t = Number(k.time_in_round_in_ms ?? 0);
+        return (
+          t >= deathTime &&
+          t - deathTime <= TRADE_WINDOW_MS &&
+          String(k.victim?.puuid ?? '') === killerPuuid &&
+          teamPuids.has(String(k.killer?.puuid ?? '')) &&
+          String(k.killer?.puuid ?? '') !== victimPuuid
+        );
+      });
+      teamTrades.deaths += 1;
+      if (traded) teamTrades.tradedDeaths += 1;
+      else teamTrades.untradedDeaths += 1;
+      if (victimPuuid !== myPuuid) {
+        teamTrades.teammateDeaths += 1;
+        if (traded) teamTrades.teammateTradedDeaths += 1;
+      }
+    }
+    const teamKills = roundKills.filter((k) => teamPuids.has(String(k.killer?.puuid ?? '')));
+    for (const kill of teamKills) {
+      const killTime = Number(kill.time_in_round_in_ms ?? 0);
+      const victimPuuid = String(kill.victim?.puuid ?? '');
+      const traded = roundKills.some((k) => {
+        const t = Number(k.time_in_round_in_ms ?? 0);
+        return (
+          t <= killTime &&
+          killTime - t <= TRADE_WINDOW_MS &&
+          String(k.killer?.puuid ?? '') === victimPuuid &&
+          teamPuids.has(String(k.victim?.puuid ?? ''))
+        );
+      });
+      if (traded) teamTrades.tradeKills += 1;
+    }
   }
   return {
     trades: { tradedDeathsByRound, tradeKillsByRound },
     tradedDeaths,
     untradedDeaths,
-    tradeKills
+    tradeKills,
+    teamTrades
   };
+}
+
+interface PlayerMeta {
+  name: string;
+  agent: string;
+  team: string;
+}
+
+function worldDistance(a: { x: number; y: number }, b: { x: number; y: number }): number {
+  return Math.hypot(Number(a.x) - Number(b.x), Number(a.y) - Number(b.y));
+}
+
+function deathContextKey(round: number, time: number, killerPuuid: string): string {
+  return `${round}:${Math.round(time)}:${killerPuuid}`;
+}
+
+interface PlayerDeathContext {
+  teammatesAlive: number;
+  enemiesAlive: number;
+  nearestTeammate: DeathDetail['nearestTeammate'];
+  teammatesInSupportRange: number;
+  unavengedWithSupport: boolean;
+}
+
+/**
+ * Build positioning context from the v4 kill-feed snapshots.
+ *
+ * Riot only gives player locations at kill events, not continuous tracking, so
+ * every claim below is tied to a specific death timestamp. "Support" means a
+ * living teammate was within `config.supportRadius` world units at that moment;
+ * it is a measurable spacing fact, not an accusation of intent.
+ */
+function buildPositionContext(
+  players: any[],
+  killsByRound: Map<number, any[]>,
+  puuid: string,
+  myTeam: string,
+  mapMeta: MapMeta | null
+): {
+  deathContext: Map<string, PlayerDeathContext>;
+  teamSupport: TeamSupportDetail;
+  teammates: TeammateContext[];
+} {
+  const meta = new Map<string, PlayerMeta>();
+  for (const player of players) {
+    const id = String(player?.puuid ?? '');
+    if (!id) continue;
+    meta.set(id, {
+      name: String(player?.name ?? 'Unknown'),
+      agent: String(player?.agent?.name ?? 'Unknown'),
+      team: String(player?.team_id ?? '').toLowerCase()
+    });
+  }
+  const teamPuids = [...meta.entries()].filter(([, m]) => m.team === myTeam).map(([id]) => id);
+  const enemyTeam = myTeam === 'red' ? 'blue' : myTeam === 'blue' ? 'red' : '';
+  const deathContext = new Map<string, PlayerDeathContext>();
+  const teammates = new Map<string, TeammateContext>();
+  for (const player of players) {
+    const id = String(player?.puuid ?? '');
+    if (!id || id === puuid || meta.get(id)?.team !== myTeam) continue;
+    teammates.set(id, {
+      puuid: id,
+      name: String(player?.name ?? 'Unknown'),
+      agent: String(player?.agent?.name ?? 'Unknown'),
+      kills: Number(player?.stats?.kills ?? 0),
+      deaths: Number(player?.stats?.deaths ?? 0),
+      assists: Number(player?.stats?.assists ?? 0),
+      deathsWithSupport: 0,
+      supportedDeathsTraded: 0,
+      deathsNearPlayer: 0,
+      playerTrades: 0
+    });
+  }
+  const teamSupport: TeamSupportDetail = {
+    deathsWithSupport: 0,
+    supportedDeathsTraded: 0,
+    supportedDeathsUntraded: 0,
+    playerNearbyDeaths: 0,
+    playerNearbyTrades: 0,
+    isolatedDeaths: 0
+  };
+
+  for (const [roundId, roundKills] of killsByRound) {
+    const dead = new Set<string>();
+    for (const kill of roundKills) {
+      const victim = String(kill?.victim?.puuid ?? '');
+      const killer = String(kill?.killer?.puuid ?? '');
+      if (!victim) continue;
+      const killTime = Number(kill?.time_in_round_in_ms ?? 0);
+      const positions = new Map<string, { x: number; y: number }>();
+      if (Array.isArray(kill?.player_locations)) {
+        for (const entry of kill.player_locations) {
+          const id = String(entry?.player?.puuid ?? '');
+          const loc = entry?.location;
+          if (id && loc && Number.isFinite(Number(loc.x)) && Number.isFinite(Number(loc.y))) {
+            positions.set(id, { x: Number(loc.x), y: Number(loc.y) });
+          }
+        }
+      }
+      const victimLocation = positions.get(victim) ?? {
+        x: Number(kill?.location?.x ?? 0),
+        y: Number(kill?.location?.y ?? 0)
+      };
+      const victimMeta = meta.get(victim);
+      const aliveBefore = (id: string): boolean => !dead.has(id) && id !== victim;
+      const traded = roundKills.some((k) => {
+        const t = Number(k?.time_in_round_in_ms ?? 0);
+        return (
+          t >= killTime &&
+          t - killTime <= TRADE_WINDOW_MS &&
+          String(k?.victim?.puuid ?? '') === killer &&
+          meta.get(String(k?.killer?.puuid ?? ''))?.team === myTeam
+        );
+      });
+
+      if (victimMeta?.team === myTeam) {
+        let nearest: PlayerDeathContext['nearestTeammate'] = null;
+        let supportCount = 0;
+        for (const mateId of teamPuids) {
+          if (!aliveBefore(mateId)) continue;
+          const loc = positions.get(mateId);
+          if (!loc) continue;
+          const distance = worldDistance(loc, victimLocation);
+          const mateMeta = meta.get(mateId);
+          if (distance <= SUPPORT_RADIUS) supportCount += 1;
+          if (!nearest || distance < nearest.distance) {
+            const calloutHit = nearestCallout(mapMeta, loc.x, loc.y);
+            nearest = {
+              name: mateMeta?.name ?? 'Unknown',
+              agent: mateMeta?.agent ?? null,
+              distance: Math.round(distance),
+              callout:
+                calloutHit && calloutHit.distance <= MAX_CALLOUT_DISTANCE
+                  ? calloutHit.label || null
+                  : null
+            };
+          }
+        }
+        if (victim === puuid) {
+          const enemiesAlive = [...meta.entries()].filter(
+            ([id, m]) => m.team === enemyTeam && aliveBefore(id)
+          ).length;
+          deathContext.set(deathContextKey(roundId, killTime, killer), {
+            teammatesAlive: teamPuids.filter((id) => aliveBefore(id)).length,
+            enemiesAlive,
+            nearestTeammate: nearest,
+            teammatesInSupportRange: supportCount,
+            unavengedWithSupport: supportCount > 0 && !traded
+          });
+          if (supportCount === 0) teamSupport.isolatedDeaths += 1;
+        }
+        if (supportCount > 0) {
+          teamSupport.deathsWithSupport += 1;
+          if (traded) teamSupport.supportedDeathsTraded += 1;
+          else teamSupport.supportedDeathsUntraded += 1;
+        }
+        const mate = teammates.get(victim);
+        if (mate) {
+          if (supportCount > 0) mate.deathsWithSupport += 1;
+          if (supportCount > 0 && traded) mate.supportedDeathsTraded += 1;
+        }
+        if (victim !== puuid && !dead.has(puuid)) {
+          const playerLocation = positions.get(puuid);
+          if (playerLocation && worldDistance(playerLocation, victimLocation) <= SUPPORT_RADIUS) {
+            teamSupport.playerNearbyDeaths += 1;
+            if (mate) mate.deathsNearPlayer += 1;
+            const playerTraded = roundKills.some((k) => {
+              const t = Number(k?.time_in_round_in_ms ?? 0);
+              return (
+                t >= killTime &&
+                t - killTime <= TRADE_WINDOW_MS &&
+                String(k?.victim?.puuid ?? '') === killer &&
+                String(k?.killer?.puuid ?? '') === puuid
+              );
+            });
+            if (playerTraded) {
+              teamSupport.playerNearbyTrades += 1;
+              if (mate) mate.playerTrades += 1;
+            }
+          }
+        }
+      }
+      dead.add(victim);
+    }
+  }
+  return { deathContext, teamSupport, teammates: [...teammates.values()] };
 }
 
 /**
@@ -625,6 +919,12 @@ export function parseV4Match(
     throw new Error('v4 match is missing the player team; refusing to guess win/loss');
   }
   const myTeam = myTeamValue;
+  const stats = me?.stats ?? {};
+  const numberOr = (value: unknown, fallback: number): number =>
+    Number.isFinite(Number(value)) ? Number(value) : fallback;
+  const killsCount = numberOr(stats.kills, stored.kills);
+  const deathsCount = numberOr(stats.deaths, stored.deaths);
+  const assistsCount = numberOr(stats.assists, stored.assists);
 
   let teamScore: { red: number; blue: number } | null = null;
   if (Array.isArray(data.teams)) {
@@ -673,8 +973,106 @@ export function parseV4Match(
     arr.sort((a, b) => Number(a.time_in_round_in_ms ?? 0) - Number(b.time_in_round_in_ms ?? 0));
   }
 
+  const positionContext = buildPositionContext(players, killsByRound, puuid, myTeam, mapMeta);
+
+  // Official assists include assists on self/team-kill rows that must never
+  // count as kills or deaths. Keep those assist rows for KAST and per-round
+  // assists so the derived numbers reconcile with the official total.
+  const assistsByRound = new Map<number, number>();
+  for (const kill of rawKills) {
+    const round = Number(kill?.round ?? 0);
+    if (!playedIds.has(round)) continue;
+    if (!Array.isArray(kill?.assistants)) continue;
+    if (!kill.assistants.some((assistant: any) => String(assistant?.puuid ?? '') === puuid)) continue;
+    assistsByRound.set(round, (assistsByRound.get(round) ?? 0) + 1);
+  }
+
+  // Official deaths can include self/environment deaths that are not enemy
+  // kills. They still count for survival, KAST and the trade denominator, but
+  // they must never become a "killed by enemy" map marker. Reconcile them to
+  // Riot's total instead of dropping them (which overstated survival).
+  const enemyDeaths = kills.filter((kill) => String(kill?.victim?.puuid ?? '') === puuid);
+  const selfCandidates = rawKills.filter((kill) => {
+    const round = Number(kill?.round ?? 0);
+    return (
+      playedIds.has(round) &&
+      String(kill?.killer?.puuid ?? '') === puuid &&
+      String(kill?.victim?.puuid ?? '') === puuid
+    );
+  });
+  const lastValidKillByRound = new Map<number, number>();
+  for (const [round, roundKills] of killsByRound) {
+    lastValidKillByRound.set(
+      round,
+      roundKills.reduce((last, kill) => Math.max(last, Number(kill?.time_in_round_in_ms ?? 0)), 0)
+    );
+  }
+  const selfSurplus = deathsCount - enemyDeaths.length;
+  if (selfSurplus < 0) {
+    throw new Error(
+      `v4 death invariant failed: kill feed has ${enemyDeaths.length} enemy deaths, official stats say ${deathsCount}`
+    );
+  }
+  if (selfSurplus > selfCandidates.length) {
+    throw new Error(
+      `v4 death invariant failed: ${selfSurplus} non-enemy deaths missing, only ${selfCandidates.length} self rows in the feed`
+    );
+  }
+  let countedSelfRows: any[] = [];
+  if (selfSurplus === selfCandidates.length) {
+    countedSelfRows = selfCandidates;
+  } else if (selfSurplus > 0) {
+    // Fall deaths after the round has already been decided are not counted by
+    // Riot. Ability self-kills are counted; a null-weapon self row is only
+    // counted when it happened before the round's last valid kill.
+    countedSelfRows = selfCandidates.filter((kill) => {
+      const round = Number(kill?.round ?? 0);
+      const time = Number(kill?.time_in_round_in_ms ?? 0);
+      const hasWeapon = Boolean(kill?.weapon?.name);
+      return hasWeapon || time <= (lastValidKillByRound.get(round) ?? 0);
+    });
+    if (countedSelfRows.length !== selfSurplus) {
+      throw new Error(
+        `v4 death invariant failed: could not place ${selfSurplus} official non-enemy deaths among ${selfCandidates.length} self rows`
+      );
+    }
+  }
+  const selfDeathsByRound = new Map<number, number>();
+  const selfDeaths: DeathDetail[] = countedSelfRows.map((kill) => {
+    const round = Number(kill?.round ?? 0);
+    selfDeathsByRound.set(round, (selfDeathsByRound.get(round) ?? 0) + 1);
+    const loc = kill.location ?? {};
+    const x = Number(loc.x ?? 0);
+    const y = Number(loc.y ?? 0);
+    const nearest = nearestCallout(mapMeta, x, y);
+    const location = Array.isArray(kill.player_locations)
+      ? kill.player_locations.find((p: any) => String(p?.player?.puuid ?? '') === puuid)
+      : null;
+    return {
+      x,
+      y,
+      timeInRoundMs: Number(kill?.time_in_round_in_ms ?? 0),
+      round,
+      callout: nearest && nearest.distance <= MAX_CALLOUT_DISTANCE ? nearest.label || null : null,
+      calloutDistance: nearest?.distance,
+      viewRadians: location ? Number(location.view_radians ?? 0) : undefined,
+      weapon: kill?.weapon?.name ? String(kill.weapon.name) : 'Self / environmental',
+      weaponId: kill?.weapon?.id ? String(kill.weapon.id) : null,
+      reason: 'Self / environmental death counted by Riot',
+      killerName: me?.name ? `${me.name}${me.tag ? `#${me.tag}` : ''}` : undefined,
+      killerPuuid: puuid,
+      killerAgent: me?.agent?.name ? String(me.agent.name) : null,
+      killerTeam: myTeam,
+      assistants: Array.isArray(kill.assistants) ? kill.assistants.length : 0
+    };
+  });
+
   const sides = recoverSides(playedRounds, myTeam);
-  const { trades, tradedDeaths, untradedDeaths, tradeKills } = computeTrades(playedRounds, kills, puuid, myTeam);
+  const tradeInfo = computeTrades(playedRounds, kills, puuid, myTeam);
+  const { trades, tradedDeaths, tradeKills, teamTrades } = tradeInfo;
+  // A self death cannot be traded. Count it as an untraded death so the trade
+  // denominator matches the official death total.
+  const untradedDeaths = tradeInfo.untradedDeaths + selfDeaths.length;
   const clutchRounds = computePlayerClutchRounds(playedRounds, killsByRound, players, puuid, myTeam);
 
   const rounds: RoundDetail[] = [];
@@ -690,6 +1088,8 @@ export function parseV4Match(
   };
   let firstBloods = 0;
   let firstDeaths = 0;
+  let teamFirstBloods = 0;
+  let teamFirstDeaths = 0;
   let plants = 0;
   let defuses = 0;
   let clutches = 0;
@@ -710,17 +1110,24 @@ export function parseV4Match(
 
     const myKills = roundKills.filter((kill) => String(kill.killer?.puuid ?? '') === puuid);
     const myDeaths = roundKills.filter((kill) => String(kill.victim?.puuid ?? '') === puuid);
-    const myAssists = roundKills.filter((kill) =>
-      Array.isArray(kill.assistants) && kill.assistants.some((a: any) => String(a?.puuid ?? '') === puuid)
-    );
+    const mySelfDeaths = selfDeathsByRound.get(roundId) ?? 0;
+    const myDeathsCount = myDeaths.length + mySelfDeaths;
+    const myAssistCount = assistsByRound.get(roundId) ?? 0;
     const firstKill = roundKills[0];
     const firstBlood = String(r.first_blood?.puuid ?? firstKill?.killer?.puuid ?? '') === puuid;
     const firstDeath = String(firstKill?.victim?.puuid ?? '') === puuid && !firstBlood;
     if (firstBlood) firstBloods += 1;
     if (firstDeath) firstDeaths += 1;
+    const openingKillerTeam = String(firstKill?.killer?.team ?? r.first_blood?.team ?? '').toLowerCase();
+    const openingVictimTeam = String(firstKill?.victim?.team ?? '').toLowerCase();
+    if (openingKillerTeam === myTeam) teamFirstBloods += 1;
+    if (openingVictimTeam === myTeam) teamFirstDeaths += 1;
 
     const teamStats = Array.isArray(r.stats)
       ? r.stats.filter((s: any) => teamOf(s?.player?.team) === myTeam)
+      : [];
+    const enemyStats = Array.isArray(r.stats)
+      ? r.stats.filter((s: any) => teamOf(s?.player?.team) !== myTeam && teamOf(s?.player?.team) !== 'unknown')
       : [];
     const myRoundStats = Array.isArray(r.stats)
       ? r.stats.find((s: any) => String(s?.player?.puuid ?? '') === puuid)
@@ -730,6 +1137,12 @@ export function parseV4Match(
       .filter((n: number) => Number.isFinite(n) && n >= 0) as number[];
     const teamLoadout = loadouts.length
       ? Math.round(loadouts.reduce((a: number, b: number) => a + b, 0) / loadouts.length)
+      : null;
+    const enemyLoadouts = enemyStats
+      .map((s: any) => Number(s?.economy?.loadout_value))
+      .filter((n: number) => Number.isFinite(n) && n >= 0) as number[];
+    const enemyLoadout = enemyLoadouts.length
+      ? Math.round(enemyLoadouts.reduce((a: number, b: number) => a + b, 0) / enemyLoadouts.length)
       : null;
     const myLoadoutRaw = Number(myRoundStats?.economy?.loadout_value);
     const myLoadout = Number.isFinite(myLoadoutRaw) && myLoadoutRaw >= 0 ? myLoadoutRaw : null;
@@ -772,15 +1185,16 @@ export function parseV4Match(
       side,
       buyType,
       teamLoadout,
+      enemyLoadout,
       myLoadout,
       myKills: myKillsCount,
-      myDeaths: myDeaths.length,
-      myAssists: myAssists.length,
+      myDeaths: myDeathsCount,
+      myAssists: myAssistCount,
       myDamageToPlayers: null,
       firstBlood,
       firstDeath,
       deathTraded,
-      kast: myKillsCount > 0 || myAssists.length > 0 || myDeaths.length === 0 || deathTraded,
+      kast: myKillsCount > 0 || myAssistCount > 0 || myDeathsCount === 0 || deathTraded,
       plant,
       plantSite: r.plant?.site ? String(r.plant.site) : null,
       defuse,
@@ -812,6 +1226,9 @@ export function parseV4Match(
       ? kill.player_locations.find((p: any) => String(p?.player?.puuid ?? '') === puuid)
       : null;
     const assistants = Array.isArray(kill.assistants) ? kill.assistants.length : 0;
+    const context = positionContext.deathContext.get(
+      deathContextKey(Number(kill.round ?? 0), Number(kill.time_in_round_in_ms ?? 0), String(kill.killer?.puuid ?? ''))
+    );
     deaths.push({
       x,
       y,
@@ -829,12 +1246,16 @@ export function parseV4Match(
       killerPuuid: kill.killer?.puuid ? String(kill.killer.puuid) : undefined,
       killerAgent: kill.killer?.puuid ? agentPlayers.get(String(kill.killer.puuid)) ?? null : null,
       killerTeam: kill.killer?.team ? String(kill.killer.team).toLowerCase() : null,
-      assistants
+      assistants,
+      teammatesAlive: context?.teammatesAlive,
+      enemiesAlive: context?.enemiesAlive,
+      nearestTeammate: context?.nearestTeammate ?? null,
+      teammatesInSupportRange: context?.teammatesInSupportRange,
+      unavengedWithSupport: context?.unavengedWithSupport
     });
   }
   deaths.sort((a, b) => a.round - b.round || a.timeInRoundMs - b.timeInRoundMs);
 
-  const stats = me?.stats ?? {};
   const damage = stats.damage ?? {};
   const economy = me?.economy ?? {};
   const spent = economy.spent ?? {};
@@ -842,17 +1263,12 @@ export function parseV4Match(
   const headshotHits = Number(stats.headshots ?? 0);
   const bodyshotHits = Number(stats.bodyshots ?? 0);
   const legshotHits = Number(stats.legshots ?? 0);
-  const numberOr = (value: unknown, fallback: number): number =>
-    Number.isFinite(Number(value)) ? Number(value) : fallback;
-  const killsCount = numberOr(stats.kills, stored.kills);
-  const deathsCount = numberOr(stats.deaths, stored.deaths);
-  const assistsCount = numberOr(stats.assists, stored.assists);
 
-  // The aggregate player stats are the canonical totals. If the filtered kill
-  // feed disagrees, the round detail is not trustworthy enough to use.
-  if (deaths.length !== deathsCount) {
+  // Enemy deaths become map markers; self/environment deaths are kept separate
+  // but still belong in the official survival total.
+  if (deaths.length + selfDeaths.length !== deathsCount) {
     throw new Error(
-      `v4 death invariant failed: kill feed has ${deaths.length} enemy deaths, official stats say ${deathsCount}`
+      `v4 death invariant failed: ${deaths.length} enemy + ${selfDeaths.length} self deaths, official stats say ${deathsCount}`
     );
   }
   const roundsWon = rounds.filter((round) => round.won).length;
@@ -860,6 +1276,26 @@ export function parseV4Match(
     throw new Error(
       `v4 win invariant failed: parsed ${roundsWon} round wins, official score says ${expectedWins}`
     );
+  }
+
+  // The per-round feed is what powers KAST, trades and round notes. If its
+  // K/D/A does not reconcile with the official aggregate, the detail is not
+  // trustworthy enough to publish, so keep the summary and drop the detail.
+  if (Number.isFinite(Number(stats.kills))) {
+    const roundKills = rounds.reduce((sum, round) => sum + round.myKills, 0);
+    if (roundKills !== killsCount) {
+      throw new Error(
+        `v4 kill invariant failed: round feed has ${roundKills} kills, official stats say ${killsCount}`
+      );
+    }
+  }
+  if (Number.isFinite(Number(stats.assists))) {
+    const roundAssists = rounds.reduce((sum, round) => sum + round.myAssists, 0);
+    if (roundAssists !== assistsCount) {
+      throw new Error(
+        `v4 assist invariant failed: round feed has ${roundAssists} assists, official stats say ${assistsCount}`
+      );
+    }
   }
 
   return {
@@ -872,6 +1308,11 @@ export function parseV4Match(
     sideSplit,
     firstBloods,
     firstDeaths,
+    teamFirstBloods,
+    teamFirstDeaths,
+    teamTrades,
+    teamSupport: positionContext.teamSupport,
+    teammates: positionContext.teammates,
     tradeKills,
     tradedDeaths,
     untradedDeaths,
@@ -881,6 +1322,7 @@ export function parseV4Match(
     clutches,
     aces,
     deaths,
+    selfDeaths,
     killWeapons: [...killWeaponCounts.entries()]
       .map(([weapon, kills]) => ({ weapon, kills }))
       .sort((a, b) => b.kills - a.kills || a.weapon.localeCompare(b.weapon)),

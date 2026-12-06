@@ -115,10 +115,10 @@ export async function renderDashboard(_res: FetchResult, report: DashboardReport
     )}</text>`
   );
 
-  // Left: exact stat grid.
-  const bw = 180;
+  // Left: exact stat grid. Four boxes must end before the right panel starts.
+  const bw = 156;
   const bh = 82;
-  const gap = 12;
+  const gap = 10;
   const x0 = 32;
   const y0 = 124;
   const stats = [
@@ -128,13 +128,13 @@ export async function renderDashboard(_res: FetchResult, report: DashboardReport
     [
       'HS HIT',
       a?.hsHitRate === null || a?.hsHitRate === undefined ? '—' : `${a.hsHitRate}%`,
-      a ? `${a.headshotHits} of ${a.totalHits} hits` : 'needs v4 detail',
+      a ? `${a.headshotHits}/${a.totalHits} hits` : 'needs v4 detail',
       INK
     ],
     [
       'KAST',
       a?.kastPct === null || a?.kastPct === undefined ? '—' : `${a.kastPct}%`,
-      'kill / assist / survive / trade',
+      'kill/assist/survive/trade',
       INK
     ],
     [
@@ -217,9 +217,14 @@ export async function renderDashboard(_res: FetchResult, report: DashboardReport
   );
   if (report.primary) {
     const p = report.primary;
+    // Wrap to the actual panel width (pw px at this font size), not a fixed
+    // narrow column, so sentences are never clipped mid-word.
+    const claimW = Math.max(40, Math.floor((pw - 40) / 7.2));
+    const bodyW = Math.max(48, Math.floor((pw - 40) / 5.6));
+    const title = p.title.length > 38 ? `${p.title.slice(0, 37)}…` : p.title;
     parts.push(
       `<text x="${px + 20}" y="${py + 58}" font-family="sans-serif" font-size="21" font-weight="850" fill="${INK}">${esc(
-        p.title
+        title
       )}</text>`
     );
     parts.push(
@@ -227,31 +232,33 @@ export async function renderDashboard(_res: FetchResult, report: DashboardReport
         p.confidence === 'HIGH' ? GREEN : p.confidence === 'MEDIUM' ? AMBER : MUTED
       }">${p.confidence}</text>`
     );
-    const claim = wrap(p.claim, 52).slice(0, 4);
+    const claim = wrap(p.claim, claimW).slice(0, 4);
     parts.push(linesSvg(claim, px + 20, py + 84, 13, INK, 400, 18));
     let cy = py + 84 + claim.length * 18 + 10;
     parts.push(
       `<text x="${px + 20}" y="${cy}" font-family="sans-serif" font-size="10" font-weight="800" letter-spacing="1.2" fill="${MUTED}">EVIDENCE</text>`
     );
     cy += 17;
-    const evidence = p.evidence.flatMap((e) => wrap(e, 58)).slice(0, 5);
+    const evidence = p.evidence.flatMap((e) => wrap(e, bodyW)).slice(0, 6);
     parts.push(linesSvg(evidence, px + 20, cy, 10, '#c8d5df', 400, 15));
     cy += evidence.length * 15 + 12;
-    const inference = wrap(`Inference: ${p.inference}`, 58).slice(0, 3);
+    const inference = wrap(`Inference: ${p.inference}`, bodyW).slice(0, 3);
     parts.push(linesSvg(inference, px + 20, cy, 10, '#c8d5df', 400, 14));
     cy += inference.length * 14 + 12;
+    const drill = wrap(`Drill: ${p.drill}`, bodyW - 4).slice(0, 3);
+    const drillH = Math.max(40, drill.length * 14 + 16);
     parts.push(
-      `<rect x="${px + 20}" y="${cy}" width="${pw - 40}" height="54" rx="8" fill="rgba(255,191,71,0.07)"/>` +
-        `<rect x="${px + 20}" y="${cy}" width="3" height="54" fill="${AMBER}"/>`
+      `<rect x="${px + 20}" y="${cy}" width="${pw - 40}" height="${drillH}" rx="8" fill="rgba(255,191,71,0.07)"/>` +
+        `<rect x="${px + 20}" y="${cy}" width="3" height="${drillH}" fill="${AMBER}"/>`
     );
-    const drill = wrap(`Drill: ${p.drill}`, 56).slice(0, 3);
     parts.push(linesSvg(drill, px + 32, cy + 18, 10, '#f0e6cf', 400, 14));
-    cy += 66;
+    cy += drillH + 10;
+    const metric = wrap(`Metric: ${p.metric}`, bodyW).slice(0, 2);
+    const metricH = Math.max(36, metric.length * 14 + 16);
     parts.push(
-      `<rect x="${px + 20}" y="${cy}" width="${pw - 40}" height="44" rx="8" fill="rgba(56,232,160,0.06)"/>` +
-        `<rect x="${px + 20}" y="${cy}" width="3" height="44" fill="${GREEN}"/>`
+      `<rect x="${px + 20}" y="${cy}" width="${pw - 40}" height="${metricH}" rx="8" fill="rgba(56,232,160,0.06)"/>` +
+        `<rect x="${px + 20}" y="${cy}" width="3" height="${metricH}" fill="${GREEN}"/>`
     );
-    const metric = wrap(`Metric: ${p.metric}`, 58).slice(0, 2);
     parts.push(linesSvg(metric, px + 32, cy + 17, 10, '#d9f6ea', 400, 14));
     parts.push(
       `<text x="${px + 20}" y="${py + ph - 14}" font-family="sans-serif" font-size="9" fill="${MUTED}">${esc(
@@ -296,7 +303,8 @@ export async function renderDashboard(_res: FetchResult, report: DashboardReport
         check.title
       )}</text>`
     );
-    const claim = wrap(check.claim, 58)[0] ?? '';
+    const claimLines = wrap(check.claim, 72);
+    const claim = claimLines.length > 1 ? `${claimLines[0]}…` : claimLines[0] ?? '';
     parts.push(
       `<text x="${px + 14}" y="${ny + 52}" font-family="sans-serif" font-size="9" fill="${MUTED}">${esc(claim)}</text>`
     );

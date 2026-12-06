@@ -1,5 +1,5 @@
 import { AgentRecord, LiteMatch, MapRecord, PlayerSummary } from '../data/types';
-import { AdvancedStats, BuyStats, SideStats, emptyBuy, emptySide } from './types';
+import { AdvancedStats, BuyStats, SideStats, TeammateAggregate, emptyBuy, emptySide, emptyTeamContext } from './types';
 
 function safeNumber(n: unknown): number {
   const v = Number(n);
@@ -12,7 +12,11 @@ function pct(wins: number, losses: number): number | null {
 }
 
 function rankOf(summaryMatches: LiteMatch[]): string | null {
-  const withRank = summaryMatches.find((m) => !!m.rank);
+  // Rank is a point-in-time field, so read it from the newest game, not from
+  // whatever order the provider happened to return.
+  const withRank = [...summaryMatches]
+    .sort((a, b) => (Date.parse(b.startedAt) || 0) - (Date.parse(a.startedAt) || 0) || b.id.localeCompare(a.id))
+    .find((m) => !!m.rank);
   return withRank?.rank ?? null;
 }
 
@@ -168,6 +172,7 @@ function emptyAdvanced(): AdvancedStats {
     survivalPct: null,
     opening: { firstBloods: 0, firstDeaths: 0, duels: 0, winRate: null, perRound: null },
     trades: { kills: 0, deaths: 0, tradedDeaths: 0, untradedDeaths: 0, tradedPct: null },
+    team: emptyTeamContext(),
     sides: { attack: emptySide(), defense: emptySide() },
     economy: {
       pistol: emptyBuy(),
@@ -206,22 +211,71 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
   let survivalRounds = 0;
   let loadoutSum = 0;
   let loadoutCount = 0;
+  let teamLoadoutSum = 0;
+  let teamLoadoutCount = 0;
+  let opponentLoadoutSum = 0;
+  let opponentLoadoutCount = 0;
   let weaponKills = 0;
+  let playerEnemyDeaths = 0;
   const calloutCounts = new Map<string, number>();
   const firstDeathCalloutCounts = new Map<string, number>();
   const killedByCounts = new Map<string, number>();
   const killWeaponCounts = new Map<string, number>();
+  const mateAgg = new Map<string, TeammateAggregate>();
 
   for (const match of detailed) {
     const d = match.detail!;
     const rounds = d.rounds.length;
     out.detailRounds += rounds;
-    out.detailDeaths += d.deaths.length;
+    out.detailDeaths += d.deaths.length + d.selfDeaths.length;
+    playerEnemyDeaths += d.deaths.length;
     out.opening.firstBloods += d.firstBloods;
     out.opening.firstDeaths += d.firstDeaths;
+    out.team.openingFirstBloods += d.teamFirstBloods;
+    out.team.openingFirstDeaths += d.teamFirstDeaths;
     out.trades.kills += d.tradeKills;
     out.trades.tradedDeaths += d.tradedDeaths;
     out.trades.untradedDeaths += d.untradedDeaths;
+    out.team.tradeDeaths += d.teamTrades.deaths;
+    out.team.tradedDeaths += d.teamTrades.tradedDeaths;
+    out.team.untradedDeaths += d.teamTrades.untradedDeaths;
+    out.team.teammateDeaths += d.teamTrades.teammateDeaths;
+    out.team.teammateTradedDeaths += d.teamTrades.teammateTradedDeaths;
+    out.team.tradeKills += d.teamTrades.tradeKills;
+    out.team.deathsWithSupport += d.teamSupport.deathsWithSupport;
+    out.team.supportedDeathsTraded += d.teamSupport.supportedDeathsTraded;
+    out.team.supportedDeathsUntraded += d.teamSupport.supportedDeathsUntraded;
+    out.team.playerNearbyDeaths += d.teamSupport.playerNearbyDeaths;
+    out.team.playerNearbyTrades += d.teamSupport.playerNearbyTrades;
+    out.team.isolatedDeaths += d.teamSupport.isolatedDeaths;
+    for (const mate of d.teammates) {
+      const agg =
+        mateAgg.get(mate.puuid) ??
+        ({
+          puuid: mate.puuid,
+          name: mate.name,
+          agent: mate.agent,
+          games: 0,
+          kills: 0,
+          deaths: 0,
+          assists: 0,
+          deathsWithSupport: 0,
+          supportedDeathsTraded: 0,
+          deathsNearPlayer: 0,
+          playerTrades: 0
+        } satisfies TeammateAggregate);
+      agg.games += 1;
+      agg.kills += mate.kills;
+      agg.deaths += mate.deaths;
+      agg.assists += mate.assists;
+      agg.deathsWithSupport += mate.deathsWithSupport;
+      agg.supportedDeathsTraded += mate.supportedDeathsTraded;
+      agg.deathsNearPlayer += mate.deathsNearPlayer;
+      agg.playerTrades += mate.playerTrades;
+      agg.name = mate.name;
+      agg.agent = mate.agent;
+      mateAgg.set(mate.puuid, agg);
+    }
     out.plants += d.plants;
     out.defuses += d.defuses;
     out.clutches += d.clutches;
@@ -250,6 +304,14 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
       if (r.myLoadout !== null && Number.isFinite(r.myLoadout)) {
         loadoutSum += r.myLoadout;
         loadoutCount += 1;
+      }
+      if (r.enemyLoadout !== null && Number.isFinite(r.enemyLoadout)) {
+        opponentLoadoutSum += r.enemyLoadout;
+        opponentLoadoutCount += 1;
+      }
+      if (r.teamLoadout !== null && Number.isFinite(r.teamLoadout)) {
+        teamLoadoutSum += r.teamLoadout;
+        teamLoadoutCount += 1;
       }
     }
     const firstDeathRounds = new Set(d.rounds.filter((r) => r.firstDeath).map((r) => r.round));
@@ -297,6 +359,32 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
   out.trades.tradedPct = out.trades.deaths
     ? Math.round((out.trades.tradedDeaths / out.trades.deaths) * 100)
     : null;
+  out.team.tradedPct = out.team.tradeDeaths
+    ? Math.round((out.team.tradedDeaths / out.team.tradeDeaths) * 100)
+    : null;
+  out.team.teammateTradedPct = out.team.teammateDeaths
+    ? Math.round((out.team.teammateTradedDeaths / out.team.teammateDeaths) * 100)
+    : null;
+  const teamOpenings = out.team.openingFirstBloods + out.team.openingFirstDeaths;
+  out.team.openingWinRate = teamOpenings
+    ? Math.round((out.team.openingFirstBloods / teamOpenings) * 100)
+    : null;
+  out.team.avgLoadout = teamLoadoutCount ? Math.round(teamLoadoutSum / teamLoadoutCount) : null;
+  out.team.opponentAvgLoadout = opponentLoadoutCount
+    ? Math.round(opponentLoadoutSum / opponentLoadoutCount)
+    : null;
+  out.team.supportedDeathTradePct = out.team.deathsWithSupport
+    ? Math.round((out.team.supportedDeathsTraded / out.team.deathsWithSupport) * 100)
+    : null;
+  out.team.playerNearbyTradePct = out.team.playerNearbyDeaths
+    ? Math.round((out.team.playerNearbyTrades / out.team.playerNearbyDeaths) * 100)
+    : null;
+  out.team.isolatedPct = playerEnemyDeaths
+    ? Math.round((out.team.isolatedDeaths / playerEnemyDeaths) * 100)
+    : null;
+  out.team.mates = [...mateAgg.values()].sort(
+    (a, b) => b.games - a.games || b.kills - a.kills || a.name.localeCompare(b.name)
+  );
 
   const totalDeaths = out.detailDeaths || 1;
   const labeledDeaths = out.labeledDeaths || 1;

@@ -32,6 +32,51 @@ export interface BuyStats {
   wr: number | null;
 }
 
+export interface TeammateAggregate {
+  puuid: string;
+  name: string;
+  agent: string;
+  games: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  deathsWithSupport: number;
+  supportedDeathsTraded: number;
+  deathsNearPlayer: number;
+  playerTrades: number;
+}
+
+export interface TeamContextStats {
+  /** Team deaths in the kill feed, including the player. */
+  tradeDeaths: number;
+  tradedDeaths: number;
+  untradedDeaths: number;
+  tradedPct: number | null;
+  /** Teammate-only deaths; used to separate a team leak from player spacing. */
+  teammateDeaths: number;
+  teammateTradedDeaths: number;
+  teammateTradedPct: number | null;
+  tradeKills: number;
+  openingFirstBloods: number;
+  openingFirstDeaths: number;
+  openingWinRate: number | null;
+  avgLoadout: number | null;
+  opponentAvgLoadout: number | null;
+  /** Deaths where a living teammate was within support radius at the kill snapshot. */
+  deathsWithSupport: number;
+  supportedDeathsTraded: number;
+  supportedDeathsUntraded: number;
+  supportedDeathTradePct: number | null;
+  /** Teammate deaths where the player was alive and within support radius. */
+  playerNearbyDeaths: number;
+  playerNearbyTrades: number;
+  playerNearbyTradePct: number | null;
+  /** Player deaths with no living teammate within support radius. */
+  isolatedDeaths: number;
+  isolatedPct: number | null;
+  mates: TeammateAggregate[];
+}
+
 export interface AdvancedStats {
   detailGames: number;
   detailRounds: number;
@@ -44,6 +89,7 @@ export interface AdvancedStats {
   survivalPct: number | null;
   opening: OpeningStats;
   trades: TradeStats;
+  team: TeamContextStats;
   sides: { attack: SideStats; defense: SideStats };
   economy: {
     pistol: BuyStats;
@@ -75,6 +121,7 @@ export type InsightCategory =
   | 'side'
   | 'entry'
   | 'trade'
+  | 'team'
   | 'map'
   | 'agent'
   | 'timing'
@@ -126,4 +173,32 @@ export function emptyBuy(): BuyStats {
 
 export function emptySide(): SideStats {
   return { wins: 0, losses: 0, rounds: 0, wr: null };
+}
+
+export function emptyTeamContext(): TeamContextStats {
+  return {
+    tradeDeaths: 0,
+    tradedDeaths: 0,
+    untradedDeaths: 0,
+    tradedPct: null,
+    teammateDeaths: 0,
+    teammateTradedDeaths: 0,
+    teammateTradedPct: null,
+    tradeKills: 0,
+    openingFirstBloods: 0,
+    openingFirstDeaths: 0,
+    openingWinRate: null,
+    avgLoadout: null,
+    opponentAvgLoadout: null,
+    deathsWithSupport: 0,
+    supportedDeathsTraded: 0,
+    supportedDeathsUntraded: 0,
+    supportedDeathTradePct: null,
+    playerNearbyDeaths: 0,
+    playerNearbyTrades: 0,
+    playerNearbyTradePct: null,
+    isolatedDeaths: 0,
+    isolatedPct: null,
+    mates: []
+  };
 }

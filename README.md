@@ -1,72 +1,144 @@
-# VALO Analyst — Coach Pool
+# Coach Pool — Valorant Discord Analyst
 
-Discord-based Valorant performance analyst. Tag the bot with your Riot ID to receive accurate match summaries, real map heatmaps, and focused improvement recommendations.
+Data-first Valorant coach for Discord. It pulls real Henrik v4 match data,
+verifies every number against the provider's official aggregates, and only
+then phrases coaching. The LLM never computes stats.
 
-## What it does
+## Behaviour rules (enforced in code, covered by tests)
 
-- **Tag-only** `src/discord/router.ts:43`: replies only when `@Coach Pool` is mentioned — no spam in `#valorant-coach-playground`
-- `my valo id is Player#1234` / `@Coach Pool analyse Wick#aim last 20` / `50` / `100` → probes Henrik `ap→eu→na→kr` (`src/data/henrik.ts:188`), enriched with `v4/match` exact deaths (`weapon @callout rX time`, `headshot`, `ability`) — `src/data/henrik.ts:110`
-- **Accurate** `18/18 audit` vs tracker (`7W-12L`, Haven `0W-3L`, K/D `1.07`) via `teams {red:15 blue:13} → won` fix (`src/data/henrik.ts:52`), callout `>4000` threshold (`src/data/valorantApi.ts:47`)
-- `DEMO#1234` → deterministic synthetic data (offline, no account)
-- **Context-accurate insights** `src/analytics/lite.ts:48` — not random: distinguishes `fragging but losing (K/D 1.79, 1.71 in losses, 40% WR, 3 close losses)` vs map leak (`Haven 0W-3L`) vs early peek (`37-59% <30s`) vs HS (`≥55%`). `src/dashboard/report.ts:49` + `src/ai/prompt.ts:30` team-vs-individual rules
-- **Real map heatmaps** `src/map/renderer.ts:1` — `valorant-api.com` splash composited with `sharp`, accurate dot placement via callout bounds, callout + weapon labels. `dashboard-Wick-aim` PNG `~93KB`
-- **Performance dashboard** `src/dashboard/html.ts:1` + `src/dashboard/renderer.ts:1` — `1240×700` PNG + HTML at `GET /dashboard/:riotId` (`src/index.ts:24`) with map splashes, agent/weapon icons, win-rate bars, `perMap {avgDeathSec, earlyPct, topWeapon, tip}`, and a single prioritized action item
-- **OKF** vendor-neutral envelope `src/okf/` at `GET /okf/:riotId` (`src/index.ts:10`)
-- `what am i doing wrong?` / `why?` → ONE highest-EV fix with evidence + 2-game drill + metric, history-aware (`src/ai/gemini.ts:12` rich `OBSERVED DATA` context)
-- `@Coach Pool show map` / `heatmaps` → `1-5` real heatmaps as follow-up files (`src/discord/router.ts:300`)
-- `analyse Wick#aim 20` auto-sends dashboard + `3×` real heatmaps (`src/discord/router.ts:179` Option 2)
-- `/help`, `/link NAME#TAG`, `/wake` slash commands + `coach wakeup` for Render sleep
+- **Tag-only in guilds.** Plain channel messages are ignored — including in
+  `ANALYSIS_CHANNEL_ID`, which is only a destination for analysis posts, not
+  an auto-reply trigger. The bot replies in guilds only when mentioned or
+  replied to. DMs and slash commands work too.
+- **No unsolicited stats.** A tagged casual message ("hello") gets a short
+  reply, never a stat dump. Summary/coach cards are sent only when the user
+  actually asks for stats or coaching.
+- **Linked accounts persist.** After `/link` or `my valo id is Name#TAG`, the
+  Riot ID is kept in memory; when the cached sample expires it refreshes
+  automatically instead of asking for the Riot ID again.
+
+## Accuracy contract
+
+- Only **Competitive and Unrated** count. Deathmatch, Swiftplay, custom
+  modes and remakes are excluded before any metric is computed.
+- **Draws stay draws** (`won: null`), excluded from win rate. No decided
+  games ⇒ win rate is `null` ("no decided games"), never `0%` or `null%`.
+- Official v4 player aggregates are canonical for K/D/A, score and damage.
+  Parsed round detail must reconcile exactly (kills, deaths, assists, round
+  wins) or the detail is dropped and the summary kept.
+- **Counted self/environment deaths** (Riot includes them in official deaths)
+  are tracked separately from enemy deaths: they count for survival/KAST/trade
+  denominators but never become "killed by enemy" heatmap markers.
+- No invented per-death headshot metric — v4 exposes hit distribution only.
+- Minimum-correctness checks run on every pull (`npm run verify:live`).
+
+## Team context (not just your stats)
+
+The v4 kill feed includes a position snapshot (`player_locations`) at every
+kill. From those snapshots the parser derives, per death:
+
+- living teammates/enemies, nearest living teammate (name, agent, distance,
+  callout) and how many teammates were inside **support range**
+  (`SUPPORT_RADIUS`, default 1500 world units ≈ one swing/trade distance)
+- whether the death was traded within `TRADE_WINDOW_MS` (default 5s)
+
+Aggregated, this separates three different problems that used to be blamed on
+the player alone:
+
+1. **Isolated deaths** — you died with nobody close enough to trade.
+2. **Supported but untraded deaths** — a teammate was in range but the killer
+   survived: a team spacing/swing-timing leak.
+3. **Your nearby teammate deaths** — deaths you were positioned to trade, and
+   whether you did.
+
+The coach insights use the team numbers first: if the whole team's trade rate
+is low, the advice is about group timing, not "you are rushing". Positions are
+kill-feed snapshots only — there is no continuous tracking in the provider data,
+and the bot says so instead of guessing intent (e.g. it reports "teammate was
+in support range but did not trade", never "your teammate baited you").
+
+Map art, callouts, agents and weapons come from **valorant-api.com**
+(top-down `displayIcon` minimaps, official transforms, combined
+super-region + region callout labels like "A Site" / "Mid Window"). Rank names
+are resolved from valorant-api's live competitive-tier set, not a local table.
+
+## Commands
+
+Discord (mention/reply/DM):
+
+- `my valo id is Name#TAG`
+- `analyse Name#TAG last 20` (also `50`, `100`)
+- `what am i doing wrong?` / `why?` — deterministic coach card; the LLM only
+  phrases precomputed numbers when a Gemini key is configured
+- `show heatmap [Map]`, `dashboard`, `last 10 matches`
+- `DEMO#1234` — deterministic synthetic data (offline, no account)
+
+Slash: `/link`, `/wake`, `/help` (see `src/index.ts`).
+
+HTTP:
+
+- `GET /healthz`
+- `GET /dashboard/:riotId` (HTML) and `.png` coach card
+- `GET /okf/:riotId` (OKF JSON envelope, incl. full detail/team context)
 
 ## Setup
 
-1. **Discord app**: [discord.com/developers/applications](https://discord.com/developers/applications) → New Application
-   - **Bot tab** → Reset Token → `.env` `DISCORD_TOKEN`
-   - Enable **MESSAGE CONTENT INTENT** (`src/index.ts:95` fallback logs `The Tactical Idiot`)
-   - General Information → Application ID → `.env` `DISCORD_CLIENT_ID`
-2. **Channel ID**: Developer Mode ON → right-click channel → Copy ID → `.env` `ANALYSIS_CHANNEL_ID`
-3. Copy `.env.example` → `.env`:
-   ```
-   DISCORD_TOKEN=
-   DISCORD_CLIENT_ID=
-   ANALYSIS_CHANNEL_ID=
-   HENRIK_API_KEY=HDEV-... # 90/min vs 30/min
-   GEMINI_API_KEY= # for NLP (optional, templates fallback)
-   PORT=3000
-   ```
-
-## Run locally
+1. Discord app → Bot → token → `DISCORD_TOKEN`; enable **Message Content Intent**.
+2. Application ID → `DISCORD_CLIENT_ID` (optional `DISCORD_GUILD_ID` for instant guild slash commands).
+3. Copy `.env.example` → `.env` and fill values.
 
 ```bash
 npm install
-npm run build   # tsc
-npm start       # node dist/index.js
+npm run build
+npm start            # node dist/index.js
 ```
 
-Health: `http://localhost:3000` (`src/index.ts:70`)
-Endpoints: `GET /dashboard/:riotId` HTML (`src/dashboard/html.ts:1`), `GET /okf/:riotId` JSON (`src/okf/store.ts:1`)
+Health: `http://localhost:3000/healthz`
 
-## Deploy to Render (free)
+## Verify
 
-1. Push this repo to GitHub
-2. render.com → New → Blueprint → select repo (uses `render.yaml`)
-3. Fill env vars when prompted → Deploy
-4. Invite the bot:
-   ```
-   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=274877916032&scope=bot%20applications.commands
-   ```
-5. In your channel: if idle >15 min say `coach wakeup` first, then `my valo id is DEMO#1234`
+```bash
+npm test                          # builds, then node:test (32 tests)
+npm run verify:demo               # offline synthetic invariants
+npm run verify:live               # Wick#aim 20 — real Henrik v4, 20/20 detail expected
+npm run verify:live -- Name#TAG 20
+npm run render -- Wick#aim 20     # offline/live dashboard + heatmaps + OKF into renders/
+```
 
-## Data source
+Live verification currently passes 20/20 for `Wick#aim`:
+11W-7L-2D, 61% WR (draws excluded), K/D 1.10, ACS 212, ADR 139, KAST 74%,
+survival 32%, team trade rate 20% / supported-death trade rate 36%.
 
-[HenrikDev unofficial Valorant API](https://docs.henrikdev.xyz) — `stored-matches` + `v4/match` (`src/data/henrik.ts:86`). Free `30/min`, cached `5m` (`CACHE_TTL_MS`), `HENRIK_API_KEY` → `90/min` and `20×500ms` throttle. `valorant-api.com` for maps/weapons/agents (`src/data/valorantApi.ts:1`).
+## Deploy (Render / Docker)
 
-## Verified
+Push to GitHub → Render Blueprint (`render.yaml`, Docker runtime) → set env
+vars → invite the bot with `bot` + `applications.commands` scopes.
+`ANALYSIS_CHANNEL_ID` is optional and only used as a post destination.
 
-- `Wick#aim 5: 3W-2L K/D1.32` → `Form is strong` | `20: 7W-12L K/D1.07 kdWins1.39 kdLoss0.9 WR35% early39%` → `Haven 0W-3L leak` `MEDIUM` (`src/analytics/lite.ts:48`)
-- Dashboard `53KB` + heatmap `~1MB` real Haven splash `src/map/renderer.ts:1` — `npm run build` clean
+```bash
+docker build -t coach-pool .
+docker run --env-file .env -p 3000:3000 coach-pool
+```
 
-## Limitations
+## Configuration
 
-- Data from Henrik `stored-matches`; full round-by-round economy and utility requires the official Riot API (OKF-ready)
-- Render free tier sleeps after ~15 minutes of inactivity — use `coach wakeup` / `/wake`
-- Heatmaps require `v4` enriched matches (needs `puuid`); older matches display a fallback card
+See `.env.example`. Notable tuning knobs (all env, no hardcoding):
+
+| Var | Default | Meaning |
+|---|---|---|
+| `HENRIK_API_KEY` | — | Raises provider budget; bot stays at 26 req/min locally (24 without key) |
+| `DETAIL_MATCHES` | 20 (key) / 10 | v4 detail matches per pull |
+| `MAX_MATCHES` | 100 | Max standard matches per analysis |
+| `SUPPORT_RADIUS` | 1500 | World units within which a living teammate counts as "in support range" |
+| `TRADE_WINDOW_MS` | 5000 | Window after a death in which a kill counts as the trade |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Optional phrasing only; deterministic cards are the fallback |
+
+## Data sources & limits
+
+- HenrikDev API: `stored-matches` (summaries) + `v4/match` (rounds, kill feed
+  with positions, economy). 30 req/min unauthenticated; local limiter stays
+  under the provider ceiling.
+- valorant-api.com: maps/callouts, agents, weapons, competitive tiers.
+- Everything is in-memory (no DB) by design; state resets on restart and
+  linked accounts are re-asked for after a restart, then auto-refreshed.
+

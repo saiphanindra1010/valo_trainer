@@ -5,6 +5,7 @@ export type { MapCallout, MapMeta } from './mapTypes';
 const MAPS_URL = 'https://valorant-api.com/v1/maps';
 const WEAPONS_URL = 'https://valorant-api.com/v1/weapons';
 const AGENTS_URL = 'https://valorant-api.com/v1/agents?isPlayableCharacter=true';
+const RANKS_URL = 'https://valorant-api.com/v1/competitivetiers';
 const CACHE_MS = 24 * 60 * 60 * 1000;
 
 interface TimedCache<T> {
@@ -16,6 +17,7 @@ interface TimedCache<T> {
 let mapsCache: TimedCache<Map<string, MapMeta>> | null = null;
 let weaponsCache: TimedCache<Map<string, { name: string; icon: string }>> | null = null;
 let agentsCache: TimedCache<Map<string, string>> | null = null;
+let tiersCache: TimedCache<Map<number, string>> | null = null;
 const imageCache = new Map<string, { buf: Buffer; fetchedAt: number }>();
 
 function fetchWithTimeout(url: string, timeoutMs = 15000): Promise<Response> {
@@ -278,40 +280,34 @@ export async function getMapImageBuffer(mapName: string, variant: 'icon' | 'spla
   }
 }
 
-const RANKS = [
-  'Unrated',
-  'Unused',
-  'Unused',
-  'Iron 1',
-  'Iron 2',
-  'Iron 3',
-  'Bronze 1',
-  'Bronze 2',
-  'Bronze 3',
-  'Silver 1',
-  'Silver 2',
-  'Silver 3',
-  'Gold 1',
-  'Gold 2',
-  'Gold 3',
-  'Platinum 1',
-  'Platinum 2',
-  'Platinum 3',
-  'Diamond 1',
-  'Diamond 2',
-  'Diamond 3',
-  'Ascendant 1',
-  'Ascendant 2',
-  'Ascendant 3',
-  'Immortal 1',
-  'Immortal 2',
-  'Immortal 3',
-  'Radiant'
-] as const;
+async function fetchTiers(): Promise<Map<number, string>> {
+  if (tiersCache && Date.now() - tiersCache.fetchedAt < CACHE_MS) return tiersCache.value;
+  try {
+    const res = await fetchWithTimeout(RANKS_URL);
+    if (!res.ok) throw new Error(`valorant-api tiers HTTP ${res.status}`);
+    const json: any = await res.json();
+    const sets: any[] = Array.isArray(json?.data) ? json.data : [];
+    // The API returns every episode's tier set. The newest set is the one that
+    // matches current ranks, so read it instead of hardcoding rank names.
+    const latest = sets[sets.length - 1] ?? null;
+    const byTier = new Map<number, string>();
+    for (const tier of latest?.tiers ?? []) {
+      const number = Number(tier?.tier);
+      const name = String(tier?.tierName ?? '').replace(/^Unused\s*/i, '').trim();
+      if (Number.isInteger(number) && name && !/^unused$/i.test(name)) byTier.set(number, name);
+    }
+    tiersCache = { value: byTier, fetchedAt: Date.now() };
+    return byTier;
+  } catch {
+    tiersCache = { value: tiersCache?.value ?? new Map(), fetchedAt: tiersCache?.fetchedAt ?? 0 };
+    return tiersCache.value;
+  }
+}
 
-export function rankNameFromTier(tier: unknown): string | null {
-  const n = Number(tier);
-  if (!Number.isInteger(n) || n < 0 || n >= RANKS.length) return null;
-  const name = RANKS[n];
-  return name.startsWith('Unused') ? null : name;
+/** Resolve a numeric competitive tier from valorant-api instead of a local table. */
+export async function rankNameForTier(tier: unknown): Promise<string | null> {
+  const number = Number(tier);
+  if (!Number.isInteger(number) || number < 0) return null;
+  const map = await fetchTiers();
+  return map.get(number) ?? null;
 }

@@ -76,7 +76,9 @@ export function shouldRespondMessage(msg: any, client: Client): boolean {
   if (msg.channel?.isDMBased?.()) return true;
   if (msg.mentions?.users?.has?.(botId)) return true;
   if (msg.mentions?.repliedUser?.id === botId) return true;
-  if (config.analysisChannelId && msg.channelId === config.analysisChannelId) return true;
+  // A configured analysis channel is a destination, not an invitation. Random
+  // chatter there must not trigger a reply; only a mention or a reply to the bot
+  // does. This keeps the bot quiet in shared channels.
   return false;
 }
 
@@ -219,6 +221,46 @@ function canReuse(state: UserState, riotId: string, count: number): boolean {
 
 function stale(state: UserState): boolean {
   return !state.fetchedAt || Date.now() - state.fetchedAt > DATA_TTL_MS || !state.res || !state.summary;
+}
+
+/**
+ * A linked account is a durable preference, not a one-hour session. When the
+ * cached sample expires, refresh it from the provider instead of asking the
+ * user for the same Riot ID again. Only a user who has never linked gets the
+ * link hint.
+ */
+async function ensureFresh(ctx: ReplyContext, userId: string, state: UserState): Promise<boolean> {
+  if (!state.riotId) {
+    await ctx.edit(notLinkedHint());
+    return false;
+  }
+  if (!stale(state)) return true;
+  const now = Date.now();
+  if (now < (cooldowns.get(userId) ?? 0)) {
+    await ctx.edit('Refreshing your sample. Give me a few seconds.');
+    return false;
+  }
+  cooldowns.set(userId, now + COOLDOWN_MS);
+  const [name, tag] = state.riotId.split('#');
+  if (!name || !tag) {
+    await ctx.edit(notLinkedHint());
+    return false;
+  }
+  try {
+    await ctx.edit(`Refreshing **${state.riotId}** so the numbers are current.`);
+    await loadStats(state, name, tag, state.res?.requested ?? 20);
+    return true;
+  } catch (error) {
+    console.error('[data] auto-refresh failed', error);
+    await ctx.edit(`Could not refresh **${state.riotId}** right now. ${errorMessage(error)}`);
+    return false;
+  }
+}
+
+function isStatsRequest(content: string): boolean {
+  return /(?:\bstats?\b|\bstatistics?\b|\bprofile\b|\brecord\b|\brank\b|\bwin\s*rate\b|\bwinrate\b|\bwr\b|\bkd\b|\bk\/d\b|\bkda\b|\bacs\b|\badr\b|how\s+am\s+i|how(?:'s| is)\s+my|my\s+performance|\bcoach\s+me\b|what\s+am\s+i\s+doing\s+wrong|how\s+(?:do|can)\s+i\s+improve|\bweakness\b|\bhardstuck\b)/i.test(
+    content
+  );
 }
 
 function errorMessage(error: unknown): string {
@@ -472,18 +514,21 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
   const state = stateFor(userId);
 
   if (isHeatmapRequest(content)) {
+    if (!(await ensureFresh(ctx, userId, state))) return;
     await sendHeatmaps(ctx, state, content);
     return;
   }
 
   if (isMatchListRequest(content)) {
+    if (!(await ensureFresh(ctx, userId, state))) return;
     await sendMatchList(ctx, state, parseCount(content));
     return;
   }
 
   if (isCoachRequest(content)) {
-    if (stale(state) || !state.plan) {
-      await ctx.edit(notLinkedHint());
+    if (!(await ensureFresh(ctx, userId, state))) return;
+    if (!state.plan) {
+      await ctx.edit('I do not have a coach sample loaded yet. Try `analyse Name#TAG`.');
       return;
     }
     const embeds: EmbedBuilder[] = [];
@@ -492,16 +537,17 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
     if (coach) embeds.push(coach);
     await ctx.edit({
       content: coach
-        ? `One focus for **${state.res!.riotId}**, ranked from the exact sample.`
-        : `No claim clears the evidence bar in ${state.summary?.games ?? 0} games yet.`,
+        ? `ok here's the one thing I'd fix first for **${state.res!.riotId}**:`
+        : `honestly nothing jumps out as a clear leak in these ${state.summary?.games ?? 0} games yet. play a few more and ask me again.`,
       embeds
     });
     return;
   }
 
   if (/^(?:dashboard|report)\b/i.test(content)) {
-    if (stale(state) || !state.res || !state.report) {
-      await ctx.edit(notLinkedHint());
+    if (!(await ensureFresh(ctx, userId, state))) return;
+    if (!state.res || !state.report) {
+      await ctx.edit('No dashboard sample loaded yet. Try `analyse Name#TAG`.');
       return;
     }
     try {
@@ -528,7 +574,13 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
     return;
   }
 
-  if (!stale(state) && state.res && state.summary) {
+  // A linked account survives the one-hour data cache. Only refresh when the
+  // message is for this bot and the cached sample is actually stale.
+  if (state.riotId && stale(state)) {
+    if (!(await ensureFresh(ctx, userId, state))) return;
+  }
+
+  if (state.res && state.summary) {
     pushHistory(state, 'user', content);
     if (config.geminiApiKey) {
       try {
@@ -550,12 +602,21 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
       }
       state.history.pop();
     }
-    const coach = state.plan ? coachEmbed(state.res, state.plan) : null;
-    if (coach) {
-      await ctx.edit({ embeds: [summaryEmbed(state.res, state.summary, state.advanced ?? null), coach] });
+
+    // Never dump the full stat sheet at someone who just said "hi". Only a
+    // clear stats/coaching request falls back to the deterministic cards.
+    if (isStatsRequest(content)) {
+      const coach = state.plan ? coachEmbed(state.res, state.plan) : null;
+      if (coach) {
+        await ctx.edit({ embeds: [summaryEmbed(state.res, state.summary, state.advanced ?? null), coach] });
+      } else {
+        await ctx.edit({ embeds: [summaryEmbed(state.res, state.summary, state.advanced ?? null)] });
+      }
       return;
     }
-    await ctx.edit(notLinkedHint());
+    await ctx.edit(
+      "yeah I'm here. want the numbers? try `coach me`, `last 10 matches`, `show heatmap` or `dashboard`."
+    );
     return;
   }
 
@@ -573,9 +634,23 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
     }
   }
 
-  await ctx.edit(
-    `${notLinkedHint()}\nTry \`my valo id is Name#TAG\`, \`/link\`, or \`DEMO#1234\` for a synthetic sample.`
-  );
+  if (isStatsRequest(content)) {
+    await ctx.edit(notLinkedHint());
+    return;
+  }
+  await ctx.edit({ embeds: [helpEmbed()] });
+}
+
+/** Test-only: simulate a linked account whose cached sample has expired. */
+export function __linkForTests(userId: string, riotId: string): void {
+  const state = stateFor(userId);
+  state.riotId = riotId;
+  state.fetchedAt = 0;
+  state.res = undefined;
+  state.summary = undefined;
+  state.advanced = undefined;
+  state.plan = undefined;
+  state.report = undefined;
 }
 
 /** Compatibility helper used by tests and older callers. */

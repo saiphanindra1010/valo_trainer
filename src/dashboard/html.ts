@@ -217,6 +217,40 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
   const primary = report.primary;
   const nextChecks = report.nextChecks.map((i) => insightCard(i)).join('');
 
+  const team = report.team;
+  const teamRows = team
+    ? [
+        ['Team deaths traded', team.tradedDeaths + ' / ' + team.tradeDeaths, team.tradedPct === null ? '—' : `${team.tradedPct}%`, wrClass(team.tradedPct)],
+        ['Teammate-only traded', team.teammateTradedDeaths + ' / ' + team.teammateDeaths, team.teammateTradedPct === null ? '—' : `${team.teammateTradedPct}%`, wrClass(team.teammateTradedPct)],
+        ['Supported deaths traded', team.supportedDeathsTraded + ' / ' + team.deathsWithSupport, team.supportedDeathTradePct === null ? '—' : `${team.supportedDeathTradePct}%`, wrClass(team.supportedDeathTradePct)],
+        ['Your nearby teammate trades', team.playerNearbyTrades + ' / ' + team.playerNearbyDeaths, team.playerNearbyTradePct === null ? '—' : `${team.playerNearbyTradePct}%`, wrClass(team.playerNearbyTradePct)],
+        ['Your isolated deaths', team.isolatedDeaths + ' of ' + (adv?.detailDeaths ?? team.isolatedDeaths), team.isolatedPct === null ? '—' : `${team.isolatedPct}%`, wrClass(team.isolatedPct === null ? null : 100 - team.isolatedPct)],
+        ['Team openings', team.openingFirstBloods + '-' + team.openingFirstDeaths, team.openingWinRate === null ? '—' : `${team.openingWinRate}%`, wrClass(team.openingWinRate)]
+      ]
+        .map(
+          ([label, value, pctValue, cls]) =>
+            `<tr><td>${escapeHtml(label)}</td><td>${escapeHtml(value)}</td><td class="${cls}">${escapeHtml(
+              pctValue
+            )}</td></tr>`
+        )
+        .join('')
+    : '';
+  const mateRows = team
+    ? team.mates
+        .slice(0, 6)
+        .map(
+          (m) =>
+            `<tr><td>${escapeHtml(m.name)}</td><td>${escapeHtml(m.agent)}</td><td>${m.kills}/${m.deaths}/${m.assists}</td><td>${
+              m.games
+            }</td><td>${m.deathsWithSupport}</td><td>${m.supportedDeathsTraded}</td><td>${m.deathsNearPlayer}</td><td>${
+              m.playerTrades
+            }</td></tr>`
+        )
+        .join('')
+    : '';
+  const supportRadius = report.supportRadius;
+  const tradeWindowSec = Math.round(report.tradeWindowMs / 1000);
+
   const statCards = adv
     ? [
         ['ADR', num(adv.adr), 'damage per round (includes utility)'],
@@ -426,6 +460,22 @@ ${
   <div class="table-wrap"><table><thead><tr><th>Buy type</th><th>Rounds</th><th>Wins</th><th>Losses</th><th>WR</th><th></th></tr></thead><tbody>${economy || '<tr><td colspan="6" class="muted">No economy detail.</td></tr>'}</tbody></table></div>
 </section>
 
+${
+  team
+    ? `<section class="section">
+  <div class="section-head"><h2>Team context</h2><span>kill-feed snapshots · support range ${supportRadius}u · trade window ${tradeWindowSec}s</span></div>
+  <div class="grid two">
+    <div class="card"><div class="section-head"><h2>Spacing & trades</h2><span>drives the coach claims</span></div><div class="table-wrap" style="border:0"><table style="min-width:0"><thead><tr><th>Metric</th><th>Count</th><th>Rate</th></tr></thead><tbody>${
+      teamRows || '<tr><td colspan="3" class="muted">Not enough v4 detail.</td></tr>'
+    }</tbody></table></div></div>
+    <div class="card"><div class="section-head"><h2>Teammates (games co-played)</h2><span>supported deaths · traded near you</span></div><div class="table-wrap" style="border:0"><table style="min-width:0"><thead><tr><th>Player</th><th>Agent</th><th>K/D/A</th><th>G</th><th>Supp.</th><th>Traded</th><th>Near you</th><th>You traded</th></tr></thead><tbody>${
+      mateRows || '<tr><td colspan="8" class="muted">No teammate detail parsed.</td></tr>'
+    }</tbody></table></div></div>
+  </div>
+</section>`
+    : ''
+}
+
 <section class="section">
   <div class="section-head"><h2>Match log</h2><span>newest first · only Competitive and Unrated</span></div>
   <div class="table-wrap"><table><thead><tr><th>Result</th><th>Map</th><th>Agent</th><th>K/D/A</th><th>ACS</th><th>Rounds</th><th>Score (you first)</th><th>Detail</th><th>Date</th><th>Rank</th></tr></thead><tbody>${matchRows || '<tr><td colspan="10" class="muted">No standard matches.</td></tr>'}</tbody></table></div>
@@ -449,6 +499,7 @@ ${
     <p><strong>HS hit rate.</strong> Headshot hits divided by all recorded hits. The v4 feed exposes hit distribution, not per-death headshots or first-bullet accuracy.</p>
     <p><strong>KAST.</strong> A round counts if you got a kill, an assist, survived, or your death was traded within 5 seconds.</p>
     <p><strong>Trades.</strong> A death is traded when a teammate kills the killer within 5 seconds. A trade kill is your kill on an enemy who had just killed a teammate within 5 seconds.</p>
+    <p><strong>Spacing.</strong> "Support range" means at least one living teammate was within ${report.supportRadius} world units at the kill-feed snapshot (roughly one swing/trade distance). Positions come from Riot's per-kill snapshots, not continuous tracking, so a death with no snapshot stays unlabeled.</p>
     <p><strong>Opening duels.</strong> First blood or first death. Opening win rate is first bloods divided by opening duels.</p>
     <p><strong>Buy types.</strong> Pistol rounds are rounds 1 and 13. Other rounds use the team's average loadout value: under 1500 eco, 1500-2999 force, 3000+ full buy.</p>
     <p><strong>Death locations.</strong> Riot world coordinates projected with the official minimap transform. Callouts are the nearest valorant-api callout within ${MAX_CALLOUT_DISTANCE} world units; deaths outside that radius stay unlabeled.</p>

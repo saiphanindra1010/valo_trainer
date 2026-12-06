@@ -55,8 +55,15 @@ function validateMatch(match, failures, warnings) {
 
   const detail = match.detail;
   const expectedWins = officialWins(match);
-  if (detail.deaths.length !== detail.myStats.deaths) {
-    fail(failures, `${label}: ${detail.deaths.length} parsed deaths vs ${detail.myStats.deaths} official`);
+  const selfDeaths = detail.selfDeaths?.length ?? 0;
+  if (detail.deaths.length + selfDeaths !== detail.myStats.deaths) {
+    fail(
+      failures,
+      `${label}: ${detail.deaths.length} enemy + ${selfDeaths} self parsed deaths vs ${detail.myStats.deaths} official`
+    );
+  }
+  if ((detail.selfDeaths ?? []).some((death) => death.killerPuuid !== detail.puuid)) {
+    fail(failures, `${label}: self-death log contains a death not caused by the player`);
   }
   if (detail.rounds.length !== match.rounds) {
     fail(failures, `${label}: ${detail.rounds.length} parsed rounds vs ${match.rounds} official`);
@@ -64,8 +71,28 @@ function validateMatch(match, failures, warnings) {
   if (expectedWins !== null && detail.rounds.filter((round) => round.won).length !== expectedWins) {
     fail(failures, `${label}: parsed wins do not match official ${expectedWins}`);
   }
-  if (detail.tradedDeaths + detail.untradedDeaths !== detail.deaths.length) {
-    fail(failures, `${label}: trade totals do not add up`);
+  if (detail.tradedDeaths + detail.untradedDeaths !== detail.myStats.deaths) {
+    fail(failures, `${label}: trade totals do not add up to official deaths`);
+  }
+  // Team trade/support context must reconcile with the kill feed, not be a guess.
+  if (detail.teamTrades) {
+    if (detail.teamTrades.tradedDeaths + detail.teamTrades.untradedDeaths !== detail.teamTrades.deaths) {
+      fail(failures, `${label}: team trade totals do not add up`);
+    }
+    if (detail.teamTrades.teammateTradedDeaths > detail.teamTrades.teammateDeaths) {
+      fail(failures, `${label}: teammate trades exceed teammate deaths`);
+    }
+  }
+  if (detail.teamSupport) {
+    if (detail.teamSupport.supportedDeathsTraded + detail.teamSupport.supportedDeathsUntraded !== detail.teamSupport.deathsWithSupport) {
+      fail(failures, `${label}: supported-death trade totals do not add up`);
+    }
+    if (detail.teamSupport.playerNearbyTrades > detail.teamSupport.playerNearbyDeaths) {
+      fail(failures, `${label}: nearby teammate trades exceed nearby deaths`);
+    }
+  }
+  if (detail.deaths.some((death) => death.nearestTeammate && !(death.nearestTeammate.distance >= 0))) {
+    fail(failures, `${label}: invalid nearest-teammate distance`);
   }
   if (detail.deaths.some((death) => death.killerPuuid === detail.puuid)) {
     fail(failures, `${label}: self-kill survived into the death log`);
@@ -126,6 +153,11 @@ function printSummary(res, summary, advanced, failures, warnings) {
     );
     console.log(`Derived wins:    ${advanced.clutches} clutch rounds · ${advanced.aces} aces`);
     console.log(
+      `Team ctx:      ${advanced.team.tradedDeaths}/${advanced.team.tradeDeaths} team deaths traded (${advanced.team.tradedPct ?? '—'}%) · supported ${
+        advanced.team.supportedDeathsTraded
+      }/${advanced.team.deathsWithSupport} (${advanced.team.supportedDeathTradePct ?? '—'}%) · isolated ${advanced.team.isolatedDeaths} (${advanced.team.isolatedPct ?? '—'}%)`
+    );
+    console.log(
       `Callouts:        ${
         advanced.callouts
           .slice(0, 5)
@@ -141,7 +173,9 @@ function printSummary(res, summary, advanced, failures, warnings) {
   for (const match of res.matches) {
     const score = scoreFromTeam(match.team, match.roundScores) ?? `${match.rounds ?? '?'}r`;
     const detail = match.detail
-      ? `${match.detail.deaths.length} deaths · ${match.detail.rounds.length} rounds`
+      ? `${match.detail.deaths.length + (match.detail.selfDeaths?.length ?? 0)} deaths (${match.detail.deaths.length} enemy${
+          match.detail.selfDeaths?.length ? ` + ${match.detail.selfDeaths.length} self` : ''
+        }) · ${match.detail.rounds.length} rounds`
       : 'summary only';
     console.log(
       `  ${match.outcome.toUpperCase().padEnd(7)} ${match.map.padEnd(9)} ${match.agent.padEnd(9)} ` +

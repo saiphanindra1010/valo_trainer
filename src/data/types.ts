@@ -21,10 +21,68 @@ export interface DeathDetail {
   killerAgent?: string | null;
   killerTeam?: string | null;
   assistants?: number;
+  /** Living teammates at the kill-feed snapshot for this death. */
+  teammatesAlive?: number;
+  enemiesAlive?: number;
+  /** Closest living teammate at the moment of death. */
+  nearestTeammate?: {
+    name: string;
+    agent: string | null;
+    distance: number;
+    callout: string | null;
+  } | null;
+  /** Living teammates within the configured support radius at the moment of death. */
+  teammatesInSupportRange?: number;
+  /** A teammate was close enough to trade but the killer was not traded. */
+  unavengedWithSupport?: boolean;
 }
 
 export type BuyType = 'pistol' | 'eco' | 'force' | 'full' | 'unknown';
 export type Side = 'attack' | 'defense' | 'unknown';
+
+export interface TeamTradeDetail {
+  /** Team deaths recorded in the v4 kill feed (enemy-caused). */
+  deaths: number;
+  tradedDeaths: number;
+  untradedDeaths: number;
+  /** Team kills that avenged a teammate death within the trade window. */
+  tradeKills: number;
+  /** Deaths of everyone except the analysed player. */
+  teammateDeaths: number;
+  teammateTradedDeaths: number;
+}
+
+export interface TeamSupportDetail {
+  /** Team deaths where at least one other living teammate was within support radius. */
+  deathsWithSupport: number;
+  /** Supported deaths where the killer was traded inside the window. */
+  supportedDeathsTraded: number;
+  /** Supported deaths where the killer was not traded. */
+  supportedDeathsUntraded: number;
+  /** Teammate deaths where the analysed player was alive and within support radius. */
+  playerNearbyDeaths: number;
+  /** Of those, the analysed player traded the killer. */
+  playerNearbyTrades: number;
+  /** Player deaths with no living teammate within support radius. */
+  isolatedDeaths: number;
+}
+
+export interface TeammateContext {
+  puuid: string;
+  name: string;
+  agent: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+  /** Their deaths where another living teammate was within support radius. */
+  deathsWithSupport: number;
+  /** Their supported deaths that were traded. */
+  supportedDeathsTraded: number;
+  /** Their deaths where the analysed player was alive and within support radius. */
+  deathsNearPlayer: number;
+  /** Their deaths the analysed player traded. */
+  playerTrades: number;
+}
 
 export interface RoundDetail {
   round: number;
@@ -32,6 +90,7 @@ export interface RoundDetail {
   side: Side;
   buyType: BuyType;
   teamLoadout: number | null;
+  enemyLoadout: number | null;
   myLoadout: number | null;
   myKills: number;
   myDeaths: number;
@@ -63,6 +122,11 @@ export interface MatchDetail {
   };
   firstBloods: number;
   firstDeaths: number;
+  teamFirstBloods: number;
+  teamFirstDeaths: number;
+  teamTrades: TeamTradeDetail;
+  teamSupport: TeamSupportDetail;
+  teammates: TeammateContext[];
   tradeKills: number;
   tradedDeaths: number;
   untradedDeaths: number;
@@ -71,7 +135,10 @@ export interface MatchDetail {
   defuses: number;
   clutches: number;
   aces: number;
+  /** Enemy deaths with a map location. */
   deaths: DeathDetail[];
+  /** Self/environment deaths that Riot counted in the official death total. */
+  selfDeaths: DeathDetail[];
   /** Weapons you got kills with, parsed from the v4 kill feed. */
   killWeapons: { weapon: string; kills: number }[];
   myStats: {

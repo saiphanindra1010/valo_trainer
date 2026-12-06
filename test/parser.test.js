@@ -27,6 +27,22 @@ test('parseOutcome: draws are null, never losses', () => {
     red: 13,
     blue: 10
   });
+  // Some rows use per-side objects and set has_won=false on both sides of a
+  // draw. The tied round score must win over that flag.
+  assert.deepEqual(
+    parseOutcome('blue', {
+      red: { rounds_won: 14, rounds_lost: 14, has_won: false },
+      blue: { rounds_won: 14, rounds_lost: 14, has_won: false }
+    }),
+    { won: null, rounds: 28 }
+  );
+  assert.deepEqual(
+    parseOutcome('red', {
+      red: { rounds_won: 13, rounds_lost: 10 },
+      blue: { rounds_won: 10, rounds_lost: 13 }
+    }),
+    { won: true, rounds: 23 }
+  );
   assert.deepEqual(parseOutcome('blue', {}), { won: null });
 });
 
@@ -135,6 +151,62 @@ test('v4 surrender fixture: placeholder rounds with stats are excluded', () => {
   assert.equal(detail.clutches, 0);
 });
 
+test('official aggregates are canonical and per-round K/D/A reconciles', () => {
+  const cases = [
+    ['v4-draw.json', 'Ascent', 4386],
+    ['v4-surrender.json', 'Lotus', 1867],
+    ['v4-selfkill-9deaths.json', 'Ascent', 4969],
+    ['v4-selfkill-18deaths.json', 'Sunset', 3998]
+  ];
+
+  for (const [fixture, map, officialDamage] of cases) {
+    const raw = F.matchFixture(fixture);
+    const stored = F.storedFromV4(raw);
+    const detail = parseV4Match(raw, stored, F.WICK, F.mapMeta(map));
+    const official = raw.players.find((player) => player.puuid === F.WICK).stats;
+
+    assert.equal(detail.myStats.kills, official.kills, `${fixture} official kills`);
+    assert.equal(detail.myStats.deaths, official.deaths, `${fixture} official deaths`);
+    assert.equal(detail.myStats.assists, official.assists, `${fixture} official assists`);
+    assert.equal(detail.myStats.damageDealt, officialDamage, `${fixture} official damage`);
+    assert.equal(
+      detail.rounds.reduce((sum, round) => sum + round.myKills, 0),
+      official.kills,
+      `${fixture} round kills`
+    );
+    assert.equal(
+      detail.rounds.reduce((sum, round) => sum + round.myDeaths, 0),
+      official.deaths,
+      `${fixture} round deaths`
+    );
+    assert.equal(
+      detail.rounds.reduce((sum, round) => sum + round.myAssists, 0),
+      official.assists,
+      `${fixture} round assists`
+    );
+  }
+});
+
+test('official damage excludes self-damage, while assists on self-kills stay official', () => {
+  const draw = F.matchFixture('v4-draw.json');
+  const allEventDamage = draw.rounds.reduce((sum, round) => {
+    const mine = (round.stats ?? []).find((row) => row.player?.puuid === F.WICK);
+    return sum + (mine?.damage_events ?? []).reduce((inner, event) => inner + Number(event.damage ?? 0), 0);
+  }, 0);
+  assert.equal(allEventDamage, 5385, 'fixture contains 999 self-damage plus 20 self-damage');
+  const drawDetail = parseV4Match(draw, F.storedFromV4(draw), F.WICK, F.mapMeta('Ascent'));
+  assert.equal(drawDetail.myStats.damageDealt, 4386, 'official damage is used');
+
+  const nine = F.matchFixture('v4-selfkill-9deaths.json');
+  const nineDetail = parseV4Match(nine, F.storedFromV4(nine), F.WICK, F.mapMeta('Ascent'));
+  assert.equal(nineDetail.myStats.assists, 4);
+  assert.equal(
+    nineDetail.rounds.filter((round) => round.myAssists > 0).reduce((sum, round) => sum + round.myAssists, 0),
+    4,
+    'assist on a self-kill is counted because official v4 counts it'
+  );
+});
+
 test('v4 self-kill fixtures match official death totals', () => {
   const cases = [
     { fixture: 'v4-selfkill-9deaths.json', map: 'Ascent', deaths: 9, clutchRound: 6, clutchCount: 1 },
@@ -180,10 +252,40 @@ test('every parsed fixture satisfies death and win invariants', () => {
     const detail = parseV4Match(raw, stored, F.WICK, F.mapMeta(map));
     const officialWins =
       detail.team === 'red' ? detail.teamScore.red : detail.teamScore.blue;
-    assert.equal(detail.deaths.length, detail.myStats.deaths, `${fixture} death invariant`);
+    assert.equal(detail.deaths.length + detail.selfDeaths.length, detail.myStats.deaths, `${fixture} death invariant`);
     assert.equal(detail.rounds.filter((round) => round.won).length, officialWins, `${fixture} win invariant`);
-    assert.equal(detail.deaths.length, detail.tradedDeaths + detail.untradedDeaths, `${fixture} trade invariant`);
+    assert.equal(detail.myStats.deaths, detail.tradedDeaths + detail.untradedDeaths, `${fixture} trade invariant`);
+    assert.equal(detail.teamTrades.tradedDeaths + detail.teamTrades.untradedDeaths, detail.teamTrades.deaths, `${fixture} team trade invariant`);
+    assert.equal(
+      detail.teamSupport.supportedDeathsTraded + detail.teamSupport.supportedDeathsUntraded,
+      detail.teamSupport.deathsWithSupport,
+      `${fixture} supported-death invariant`
+    );
+    assert.ok(detail.teammates.length >= 4, `${fixture} should expose teammate context`);
+    assert.ok(detail.deaths.every((death) => death.teammatesAlive === undefined || (death.teammatesAlive >= 0 && death.teammatesInSupportRange >= 0)));
   }
+});
+
+test('counted self deaths reconcile instead of silently dropping official deaths', () => {
+  // Clone the draw fixture and bump Wick's official deaths by one while
+  // keeping his counted self row. This mirrors the live Abyss match where
+  // Riot counted a self/environment death (16 enemy + 1 self = 17).
+  const raw = JSON.parse(JSON.stringify(F.matchFixture('v4-draw.json')));
+  const me = raw.players.find((p) => p.puuid === F.WICK);
+  const original = me.stats.deaths;
+  me.stats.deaths = original + 1;
+  // Move Wick's self row earlier in the round so Riot's counted-death rule
+  // (before the round is decided) applies, matching the live Abyss case.
+  const selfRow = raw.kills.find((k) => k.killer?.puuid === F.WICK && k.victim?.puuid === F.WICK);
+  assert.ok(selfRow, 'fixture should contain the self row');
+  selfRow.time_in_round_in_ms = 30000;
+  const detail = parseV4Match(raw, F.storedFromV4(raw), F.WICK, F.mapMeta('Ascent'));
+  assert.equal(detail.myStats.deaths, original + 1);
+  assert.equal(detail.deaths.length + detail.selfDeaths.length, original + 1);
+  assert.equal(detail.selfDeaths.length, 1);
+  assert.equal(detail.selfDeaths[0].killerPuuid, F.WICK);
+  assert.equal(detail.rounds.reduce((sum, r) => sum + r.myDeaths, 0), original + 1);
+  assert.equal(detail.tradedDeaths + detail.untradedDeaths, original + 1);
 });
 
 test('remake-sized standard rows are flagged, not counted', () => {
