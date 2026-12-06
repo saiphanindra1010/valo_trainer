@@ -15,7 +15,7 @@ function code(value: string): string {
 }
 
 function pct(value: number | null): string {
-  return value === null ? '—' : `${value}%`;
+  return value === null ? ',' : `${value}%`;
 }
 
 export function recordLine(s: PlayerSummary): string {
@@ -51,16 +51,16 @@ function agentLines(s: PlayerSummary): string {
 
 function timingLines(s: PlayerSummary, a: AdvancedStats | null): string {
   const lines = [
-    `Average death: **${s.timing.avgDeathSec === null ? '—' : `${s.timing.avgDeathSec}s`}**`,
-    `Deaths before 30s: **${s.timing.earlyDeathPct === null ? '—' : `${s.timing.earlyDeathPct}%`}** (${s.timing.sampleDeaths} timed deaths)`
+    `Average death: **${s.timing.avgDeathSec === null ? ',' : `${s.timing.avgDeathSec}s`}**`,
+    `Deaths before 30s: **${s.timing.earlyDeathPct === null ? ',' : `${s.timing.earlyDeathPct}%`}** (${s.timing.sampleDeaths} timed deaths)`
   ];
   if (a) {
-    lines.push(`KAST **${a.kastPct ?? '—'}%** · survival **${a.survivalPct ?? '—'}%** · ADR **${a.adr ?? '—'}**`);
+    lines.push(`KAST **${a.kastPct ?? ','}%** · survival **${a.survivalPct ?? ','}%** · ADR **${a.adr ?? ','}**`);
     lines.push(
-      `Opening duels **${a.opening.winRate ?? '—'}%** (${a.opening.firstBloods} FB / ${a.opening.firstDeaths} FD) · traded deaths **${a.trades.tradedPct ?? '—'}%**`
+      `Opening duels **${a.opening.winRate ?? ','}%** (${a.opening.firstBloods} FB / ${a.opening.firstDeaths} FD) · traded deaths **${a.trades.tradedPct ?? ','}%**`
     );
     lines.push(
-      `Team trades **${a.team.tradedPct ?? '—'}%** (${a.team.tradedDeaths}/${a.team.tradeDeaths}) · supported deaths traded **${a.team.supportedDeathTradePct ?? '—'}%** (${a.team.supportedDeathsTraded}/${a.team.deathsWithSupport}) · your isolated deaths **${a.team.isolatedPct ?? '—'}%**`
+      `Team trades **${a.team.tradedPct ?? ','}%** (${a.team.tradedDeaths}/${a.team.tradeDeaths}) · supported deaths traded **${a.team.supportedDeathTradePct ?? ','}%** (${a.team.supportedDeathsTraded}/${a.team.deathsWithSupport}) · your isolated deaths **${a.team.isolatedPct ?? ','}%**`
     );
   }
   return lines.join('\n');
@@ -70,7 +70,7 @@ export function summaryEmbed(res: FetchResult, s: PlayerSummary, a: AdvancedStat
   const last = s.lastMatch;
   const embed = new EmbedBuilder()
     .setColor(RED)
-    .setTitle(clip(`${res.riotId} — last ${s.games} standard games`, 256))
+    .setTitle(clip(`${res.riotId}, last ${s.games} standard games`, 256))
     .setDescription(
       [
         `**${recordLine(s)}** · **${winRateLine(s)}** · K/D **${s.kd}**` +
@@ -130,7 +130,7 @@ export function summaryEmbed(res: FetchResult, s: PlayerSummary, a: AdvancedStat
 export function insightEmbed(res: FetchResult, insight: Insight, heading = 'The one thing'): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(RED)
-    .setTitle(clip(`${heading} — ${res.riotId}`, 256))
+    .setTitle(clip(`${heading}, ${res.riotId}`, 256))
     .setDescription(clip(insight.claim, 4096))
     .addFields(
       { name: 'What I see', value: clip(insight.evidence.map((e) => `• ${e}`).join('\n'), 1024) },
@@ -153,7 +153,7 @@ export function coachEmbed(res: FetchResult, plan: CoachPlan): EmbedBuilder | nu
     embed.addFields({
       name: 'Also worth checking',
       value: clip(
-        plan.nextChecks.map((i) => `• **${i.title}** — ${i.claim}`).join('\n'),
+        plan.nextChecks.map((i) => `• **${i.title}**, ${i.claim}`).join('\n'),
         1024
       )
     });
@@ -165,7 +165,7 @@ export function helpEmbed(): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(RED)
     .setTitle('Coach Pool')
-    .setDescription('A data-first Valorant coach. Mention me, reply to me, or DM me — plain channel messages stay silent.')
+    .setDescription('A data-first Valorant coach. Mention me, reply to me, or DM me, plain channel messages stay silent.')
     .addFields(
       {
         name: 'Load your games',

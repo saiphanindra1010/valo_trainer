@@ -149,16 +149,16 @@ function printSummary(res, summary, advanced, failures, warnings) {
   console.log(`Record:          ${summary.wins}W-${summary.losses}L-${summary.draws}D${summary.unknowns ? `-${summary.unknowns}?` : ''}`);
   console.log(`Win rate:        ${winRateLabel(summary)}${summary.winRate === null ? '' : ' (draws excluded)'}`);
   console.log(`K/D/A:           ${summary.kills}/${summary.deaths}/${summary.assists} · K/D ${summary.kd}`);
-  console.log(`ACS:             ${summary.avgCombatScore === null ? '—' : summary.avgCombatScore}`);
+  console.log(`ACS:             ${summary.avgCombatScore === null ? ',' : summary.avgCombatScore}`);
   if (advanced) {
     console.log(
       `Detail sample:   ${advanced.detailGames} games · ${advanced.detailRounds} rounds · ${advanced.detailDeaths} deaths · ` +
         `${advanced.opening.firstBloods} FB / ${advanced.opening.firstDeaths} FD`
     );
     console.log(
-      `Round shape:     ADR ${advanced.adr ?? '—'} · KAST ${advanced.kastPct ?? '—'}% · survival ${
-        advanced.survivalPct ?? '—'
-      }% · traded ${advanced.trades.tradedPct ?? '—'}%`
+      `Round shape:     ADR ${advanced.adr ?? ','} · KAST ${advanced.kastPct ?? ','}% · survival ${
+        advanced.survivalPct ?? ','
+      }% · traded ${advanced.trades.tradedPct ?? ','}%`
     );
     console.log(
       `Sides:           attack ${advanced.sides.attack.wins}-${advanced.sides.attack.losses} · defense ${
@@ -167,9 +167,9 @@ function printSummary(res, summary, advanced, failures, warnings) {
     );
     console.log(`Derived wins:    ${advanced.clutches} clutch rounds · ${advanced.aces} aces`);
     console.log(
-      `Team ctx:      ${advanced.team.tradedDeaths}/${advanced.team.tradeDeaths} team deaths traded (${advanced.team.tradedPct ?? '—'}%) · supported ${
+      `Team ctx:      ${advanced.team.tradedDeaths}/${advanced.team.tradeDeaths} team deaths traded (${advanced.team.tradedPct ?? ','}%) · supported ${
         advanced.team.supportedDeathsTraded
-      }/${advanced.team.deathsWithSupport} (${advanced.team.supportedDeathTradePct ?? '—'}%) · isolated ${advanced.team.isolatedDeaths} (${advanced.team.isolatedPct ?? '—'}%)`
+      }/${advanced.team.deathsWithSupport} (${advanced.team.supportedDeathTradePct ?? ','}%) · isolated ${advanced.team.isolatedDeaths} (${advanced.team.isolatedPct ?? ','}%)`
     );
     console.log(
       `Callouts:        ${

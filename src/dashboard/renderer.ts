@@ -123,35 +123,35 @@ export async function renderDashboard(_res: FetchResult, report: DashboardReport
   const y0 = 124;
   const stats = [
     ['K/D', String(s.kd), `${s.kills} kills / ${s.deaths} deaths`, s.kd >= 1.1 ? GREEN : s.kd < 0.9 ? RED : INK],
-    ['ACS', s.avgCombatScore === null ? '—' : String(s.avgCombatScore), 'combat score / round', INK],
-    ['ADR', a?.adr === null || a?.adr === undefined ? '—' : String(a.adr), 'damage / round', INK],
+    ['ACS', s.avgCombatScore === null ? ',' : String(s.avgCombatScore), 'combat score / round', INK],
+    ['ADR', a?.adr === null || a?.adr === undefined ? ',' : String(a.adr), 'damage / round', INK],
     [
       'HS HIT',
-      a?.hsHitRate === null || a?.hsHitRate === undefined ? '—' : `${a.hsHitRate}%`,
+      a?.hsHitRate === null || a?.hsHitRate === undefined ? ',' : `${a.hsHitRate}%`,
       a ? `${a.headshotHits}/${a.totalHits} hits` : 'needs v4 detail',
       INK
     ],
     [
       'KAST',
-      a?.kastPct === null || a?.kastPct === undefined ? '—' : `${a.kastPct}%`,
+      a?.kastPct === null || a?.kastPct === undefined ? ',' : `${a.kastPct}%`,
       'kill/assist/survive/trade',
       INK
     ],
     [
       'SURVIVAL',
-      a?.survivalPct === null || a?.survivalPct === undefined ? '—' : `${a.survivalPct}%`,
+      a?.survivalPct === null || a?.survivalPct === undefined ? ',' : `${a.survivalPct}%`,
       a ? `${a.detailRounds} rounds` : 'needs v4 detail',
       INK
     ],
     [
       'OPENING',
-      a?.opening.winRate === null || a?.opening.winRate === undefined ? '—' : `${a.opening.winRate}%`,
+      a?.opening.winRate === null || a?.opening.winRate === undefined ? ',' : `${a.opening.winRate}%`,
       a ? `${a.opening.firstBloods} FB / ${a.opening.firstDeaths} FD` : 'needs v4 detail',
       INK
     ],
     [
       'TRADED',
-      a?.trades.tradedPct === null || a?.trades.tradedPct === undefined ? '—' : `${a.trades.tradedPct}%`,
+      a?.trades.tradedPct === null || a?.trades.tradedPct === undefined ? ',' : `${a.trades.tradedPct}%`,
       a ? `${a.trades.tradedDeaths} traded deaths` : 'needs v4 detail',
       INK
     ]
@@ -179,7 +179,7 @@ export async function renderDashboard(_res: FetchResult, report: DashboardReport
           m.draws ? `-${m.draws}D` : ''
         }</text>` +
         `<text x="392" y="${my}" text-anchor="end" font-family="sans-serif" font-size="12" font-weight="800" fill="${color}">${
-          wr === null ? '—' : `${wr}%`
+          wr === null ? ',' : `${wr}%`
         }</text>` +
         `<rect x="404" y="${my - 8}" width="120" height="6" rx="3" fill="rgba(255,255,255,0.08)"/>` +
         `<rect x="404" y="${my - 8}" width="${wr === null ? 0 : Math.round((wr / 100) * 120)}" height="6" rx="3" fill="${color}"/>`
@@ -194,11 +194,11 @@ export async function renderDashboard(_res: FetchResult, report: DashboardReport
   );
   my += 21;
   const timing = [
-    `Average death: ${s.timing.avgDeathSec === null ? '—' : `${s.timing.avgDeathSec}s`}`,
-    `Deaths before 30s: ${s.timing.earlyDeathPct === null ? '—' : `${s.timing.earlyDeathPct}%`} (${s.timing.sampleDeaths} timed deaths)`,
-    `Attack: ${a?.sides.attack.wr === null || a?.sides.attack.wr === undefined ? '—' : `${a.sides.attack.wr}%`} (${a?.sides.attack.wins ?? 0}-${a?.sides.attack.losses ?? 0})`,
-    `Defense: ${a?.sides.defense.wr === null || a?.sides.defense.wr === undefined ? '—' : `${a.sides.defense.wr}%`} (${a?.sides.defense.wins ?? 0}-${a?.sides.defense.losses ?? 0})`,
-    `Avg loadout: ${a?.economy.myAvgLoadout ?? '—'} · multikills ${a?.multikills.double ?? 0}/${a?.multikills.triple ?? 0}/${a?.multikills.quad ?? 0}/${a?.multikills.ace ?? 0}`,
+    `Average death: ${s.timing.avgDeathSec === null ? ',' : `${s.timing.avgDeathSec}s`}`,
+    `Deaths before 30s: ${s.timing.earlyDeathPct === null ? ',' : `${s.timing.earlyDeathPct}%`} (${s.timing.sampleDeaths} timed deaths)`,
+    `Attack: ${a?.sides.attack.wr === null || a?.sides.attack.wr === undefined ? ',' : `${a.sides.attack.wr}%`} (${a?.sides.attack.wins ?? 0}-${a?.sides.attack.losses ?? 0})`,
+    `Defense: ${a?.sides.defense.wr === null || a?.sides.defense.wr === undefined ? ',' : `${a.sides.defense.wr}%`} (${a?.sides.defense.wins ?? 0}-${a?.sides.defense.losses ?? 0})`,
+    `Avg loadout: ${a?.economy.myAvgLoadout ?? ','} · multikills ${a?.multikills.double ?? 0}/${a?.multikills.triple ?? 0}/${a?.multikills.quad ?? 0}/${a?.multikills.ace ?? 0}`,
     `Plants / defuses: ${a?.plants ?? 0} / ${a?.defuses ?? 0} · clutches ${a?.clutches ?? 0} · aces ${a?.aces ?? 0}`
   ];
   parts.push(linesSvg(timing, 32, my, 11, '#c8d5df', 400, 19));

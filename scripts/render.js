@@ -115,7 +115,7 @@ async function main() {
 
   const scores = res.matches
     .slice(0, 5)
-    .map((match) => scoreFromTeam(match.team, match.roundScores) ?? '—')
+    .map((match) => scoreFromTeam(match.team, match.roundScores) ?? ',')
     .join(' · ');
   console.log(`Score sample    ${scores}`);
 }

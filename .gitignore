@@ -5,3 +5,6 @@ dist/
 *.pid
 .DS_Store
 renders/
+# Generated artifacts — regenerate with `npm run render -- Name#TAG 20`
+dashboard-*.html
+heatmap-*.png

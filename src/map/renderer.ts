@@ -393,7 +393,7 @@ export async function renderMatchHeatmap(match: LiteMatch): Promise<Buffer | nul
     .map(([label, count]) => ({ label, count }));
 
   const parts: string[] = [];
-  parts.push(commonHeader(`${match.map} — ${match.agent} death map`, matchSubtitle(match)));
+  parts.push(commonHeader(`${match.map}, ${match.agent} death map`, matchSubtitle(match)));
   parts.push(mapBorder());
   parts.push(calloutSvg(meta, calloutCounts, visible));
 
@@ -493,7 +493,7 @@ export async function renderDeathsByMap(mapName: string, matches: LiteMatch[]): 
   const parts: string[] = [];
   parts.push(
     commonHeader(
-      `${mapName} — death zones`,
+      `${mapName}, death zones`,
       `${withDetail.length} detailed match${withDetail.length === 1 ? '' : 'es'}  ·  ${deaths.length} deaths  ·  ${visible.length} plotted`
     )
   );

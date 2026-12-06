@@ -414,11 +414,11 @@ async function sendMatchList(ctx: ReplyContext, state: UserState, count: number)
     const score = scoreLine(m);
     const acs = m.rounds && m.rounds > 0 && m.score > 0 ? Math.round(m.score / m.rounds) : null;
     return `${i + 1}. **${result}** ${m.map} · ${m.agent} · ${m.kills}/${m.deaths}/${m.assists} · ${score} · ${
-      acs ?? '—'
+      acs ?? ','
     } ACS${m.detail ? ` · ${m.detail.deaths.length} mapped deaths` : ''}`;
   });
   await ctx.edit({
-    content: `**${state.res.riotId} — last ${rows.length} standard matches**\n${lines.join('\n')}\n${buildLinks(
+    content: `**${state.res.riotId}, last ${rows.length} standard matches**\n${lines.join('\n')}\n${buildLinks(
       state.res
     )}`
   });

@@ -442,7 +442,7 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
         claim: `In ${a.resetDeaths} rounds you got a kill and then died in the same round (${a.resetDeathPct}% of your enemy deaths).`,
         evidence: [
           `${a.resetDeaths} kill-then-die rounds across ${a.detailRounds} detailed rounds`,
-          `${a.trades.kills} trade kills and ${a.kastPct ?? '—'}% KAST in the same sample`,
+          `${a.trades.kills} trade kills and ${a.kastPct ?? ','}% KAST in the same sample`,
           ...a.deathExamples.slice(0, 1).map((e) => `Example: ${e.map} round ${e.round} at ${e.sec}s`)
         ],
         inference:

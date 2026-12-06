@@ -14,7 +14,7 @@ export function escapeHtml(value: unknown): string {
 }
 
 function num(value: number | null | undefined, suffix = ''): string {
-  return value === null || value === undefined || !Number.isFinite(value) ? '—' : `${value}${suffix}`;
+  return value === null || value === undefined || !Number.isFinite(value) ? ',' : `${value}${suffix}`;
 }
 
 function outcomeClass(outcome: string): string {
@@ -31,11 +31,11 @@ function wrClass(wr: number | null): string {
 }
 
 function wrText(wr: number | null): string {
-  return wr === null ? '—' : `${wr}%`;
+  return wr === null ? ',' : `${wr}%`;
 }
 
 function matchScore(row: { team?: string; roundScores: { red: number; blue: number } | null }): string {
-  return scoreFromTeam(row.team, row.roundScores) ?? '—';
+  return scoreFromTeam(row.team, row.roundScores) ?? ',';
 }
 
 function bar(value: number, max: number, cls: string): string {
@@ -108,8 +108,8 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
         <td>${m.detailGames}</td>
         <td>${num(m.avgDeathSec, 's')}</td>
         <td>${num(m.earlyDeathPct, '%')}</td>
-        <td>${m.topCallout ? `${escapeHtml(m.topCallout)} (${m.topCalloutDeaths})` : '—'}</td>
-        <td>${m.topWeapon ? `${escapeHtml(m.topWeapon)} (${m.topWeaponDeaths})` : '—'}</td>
+        <td>${m.topCallout ? `${escapeHtml(m.topCallout)} (${m.topCalloutDeaths})` : ','}</td>
+        <td>${m.topWeapon ? `${escapeHtml(m.topWeapon)} (${m.topWeaponDeaths})` : ','}</td>
       </tr>
       <tr class="tip-row"><td colspan="9">${escapeHtml(m.tip)}</td></tr>`;
     })
@@ -147,7 +147,7 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
             <td>${b.rounds}</td>
             <td>${b.wins}</td>
             <td>${b.losses}</td>
-            <td class="${b.wr !== null && b.wr >= 50 ? 'good' : 'bad'}">${b.wr === null ? '—' : `${b.wr}%`}</td>
+            <td class="${b.wr !== null && b.wr >= 50 ? 'good' : 'bad'}">${b.wr === null ? ',' : `${b.wr}%`}</td>
             <td>${b.wr === null ? '' : bar(b.wr, 100, b.wr >= 50 ? 'good' : 'bad')}</td>
           </tr>`
     )
@@ -178,12 +178,12 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
         <td>${escapeHtml(m.map)}</td>
         <td>${escapeHtml(m.agent)}</td>
         <td>${m.kills}/${m.deaths}/${m.assists}</td>
-        <td>${m.acs ?? '—'}</td>
-        <td>${m.rounds ?? '—'}</td>
+        <td>${m.acs ?? ','}</td>
+        <td>${m.rounds ?? ','}</td>
         <td>${matchScore(m)}</td>
         <td>${m.hasDetail ? `${m.detailDeaths} deaths` : '<span class="muted">summary</span>'}</td>
-        <td>${escapeHtml(m.startedAt ? new Date(m.startedAt).toISOString().slice(0, 10) : '—')}</td>
-        <td>${m.rank ? escapeHtml(m.rank) : '—'}</td>
+        <td>${escapeHtml(m.startedAt ? new Date(m.startedAt).toISOString().slice(0, 10) : ',')}</td>
+        <td>${m.rank ? escapeHtml(m.rank) : ','}</td>
       </tr>`
     )
     .join('');
@@ -220,12 +220,12 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
   const team = report.team;
   const teamRows = team
     ? [
-        ['Team deaths traded', team.tradedDeaths + ' / ' + team.tradeDeaths, team.tradedPct === null ? '—' : `${team.tradedPct}%`, wrClass(team.tradedPct)],
-        ['Teammate-only traded', team.teammateTradedDeaths + ' / ' + team.teammateDeaths, team.teammateTradedPct === null ? '—' : `${team.teammateTradedPct}%`, wrClass(team.teammateTradedPct)],
-        ['Supported deaths traded', team.supportedDeathsTraded + ' / ' + team.deathsWithSupport, team.supportedDeathTradePct === null ? '—' : `${team.supportedDeathTradePct}%`, wrClass(team.supportedDeathTradePct)],
-        ['Your nearby teammate trades', team.playerNearbyTrades + ' / ' + team.playerNearbyDeaths, team.playerNearbyTradePct === null ? '—' : `${team.playerNearbyTradePct}%`, wrClass(team.playerNearbyTradePct)],
-        ['Your isolated deaths', team.isolatedDeaths + ' of ' + (adv?.detailDeaths ?? team.isolatedDeaths), team.isolatedPct === null ? '—' : `${team.isolatedPct}%`, wrClass(team.isolatedPct === null ? null : 100 - team.isolatedPct)],
-        ['Team openings', team.openingFirstBloods + '-' + team.openingFirstDeaths, team.openingWinRate === null ? '—' : `${team.openingWinRate}%`, wrClass(team.openingWinRate)]
+        ['Team deaths traded', team.tradedDeaths + ' / ' + team.tradeDeaths, team.tradedPct === null ? ',' : `${team.tradedPct}%`, wrClass(team.tradedPct)],
+        ['Teammate-only traded', team.teammateTradedDeaths + ' / ' + team.teammateDeaths, team.teammateTradedPct === null ? ',' : `${team.teammateTradedPct}%`, wrClass(team.teammateTradedPct)],
+        ['Supported deaths traded', team.supportedDeathsTraded + ' / ' + team.deathsWithSupport, team.supportedDeathTradePct === null ? ',' : `${team.supportedDeathTradePct}%`, wrClass(team.supportedDeathTradePct)],
+        ['Your nearby teammate trades', team.playerNearbyTrades + ' / ' + team.playerNearbyDeaths, team.playerNearbyTradePct === null ? ',' : `${team.playerNearbyTradePct}%`, wrClass(team.playerNearbyTradePct)],
+        ['Your isolated deaths', team.isolatedDeaths + ' of ' + (adv?.detailDeaths ?? team.isolatedDeaths), team.isolatedPct === null ? ',' : `${team.isolatedPct}%`, wrClass(team.isolatedPct === null ? null : 100 - team.isolatedPct)],
+        ['Team openings', team.openingFirstBloods + '-' + team.openingFirstDeaths, team.openingWinRate === null ? ',' : `${team.openingWinRate}%`, wrClass(team.openingWinRate)]
       ]
         .map(
           ([label, value, pctValue, cls]) =>
@@ -259,12 +259,12 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
         ['Survival', num(adv.survivalPct, '%'), `survived ${adv.detailRounds - adv.detailDeaths} of ${adv.detailRounds} rounds`],
         [
           'Opening duels',
-          adv.opening.winRate === null ? '—' : `${adv.opening.winRate}%`,
+          adv.opening.winRate === null ? ',' : `${adv.opening.winRate}%`,
           `${adv.opening.firstBloods} first bloods / ${adv.opening.firstDeaths} first deaths`
         ],
         [
           'Traded deaths',
-          adv.trades.tradedPct === null ? '—' : `${adv.trades.tradedPct}%`,
+          adv.trades.tradedPct === null ? ',' : `${adv.trades.tradedPct}%`,
           `${adv.trades.tradedDeaths} traded / ${adv.trades.deaths} deaths`
         ],
         ['Damage / kill', num(adv.damagePerKill), `dealt/received ${num(adv.damageRatio)}`],
@@ -286,12 +286,12 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
         ],
         [
           'Attack side',
-          adv.sides.attack.wr === null ? '—' : `${adv.sides.attack.wr}%`,
+          adv.sides.attack.wr === null ? ',' : `${adv.sides.attack.wr}%`,
           `${adv.sides.attack.wins}-${adv.sides.attack.losses} over ${adv.sides.attack.rounds} rounds`
         ],
         [
           'Defense side',
-          adv.sides.defense.wr === null ? '—' : `${adv.sides.defense.wr}%`,
+          adv.sides.defense.wr === null ? ',' : `${adv.sides.defense.wr}%`,
           `${adv.sides.defense.wins}-${adv.sides.defense.losses} over ${adv.sides.defense.rounds} rounds`
         ],
         ['Avg loadout', num(adv.economy.myAvgLoadout), 'your average per round'],
@@ -316,7 +316,7 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(report.riotId)} — Coach Pool dashboard</title>
+<title>${escapeHtml(report.riotId)}, Coach Pool dashboard</title>
 <style>
 :root{color-scheme:dark;--bg:#0b141c;--panel:#0f1c26;--panel2:#122430;--ink:#f4f7fb;--muted:#93a4b3;--red:#ff4655;--amber:#ffbf47;--green:#38e8a0;--line:rgba(255,255,255,.08)}
 *{box-sizing:border-box}

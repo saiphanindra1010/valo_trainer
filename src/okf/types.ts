@@ -2,7 +2,7 @@ import type { AdvancedStats, CoachPlan, Insight } from '../analytics/types';
 import type { FetchResult, LiteMatch, MatchDetail, PlayerSummary } from '../data/types';
 
 /**
- * OKF — Open Knowledge Format (vendor-neutral envelope).
+ * OKF, Open Knowledge Format (vendor-neutral envelope).
  * Every record is self-describing, portable and checkable against its source.
  */
 export type OkfType = 'match' | 'player_summary' | 'coach_plan' | 'claim' | 'media' | 'provenance';
