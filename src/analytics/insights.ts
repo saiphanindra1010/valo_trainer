@@ -63,6 +63,8 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
       const teamOpenings = a.team.openingFirstBloods + a.team.openingFirstDeaths;
       const teamShare = a.team.openingFirstDeaths > 0 ? pct(firstDeaths, a.team.openingFirstDeaths) : null;
       const teamLeaking = a.team.openingWinRate !== null && a.team.openingWinRate <= 45;
+      const role = a.role;
+      const supportRole = role === 'Sentinel' || role === 'Controller';
       insights.push(
         baseInsight({
           id: 'entry',
@@ -73,17 +75,23 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
             `${firstBloods} first bloods / ${firstDeaths} first deaths in ${dsample}`,
             `Team first bloods / first deaths: ${a.team.openingFirstBloods} / ${a.team.openingFirstDeaths} over ${teamOpenings} team openings`,
             teamShare !== null ? `You took ${teamShare}% of your team's first deaths` : 'Team opening share tracked',
-            a.trades.kills ? `${a.trades.kills} trade kills` : `${a.trades.tradedDeaths} of your deaths were traded`
+            a.trades.kills ? `${a.trades.kills} trade kills` : `${a.trades.tradedDeaths} of your deaths were traded`,
+            ...(a.firstBloodRoundWinPct !== null
+              ? [`Rounds your team got first blood: ${a.firstBloodRoundWinPct}% won`]
+              : [])
           ],
           inference: teamLeaking
             ? 'First-contact structure is leaking for the team, not just for you. Your openings and your team openings are both under water, so fix the group entry timing before changing individual aim routine.'
-            : 'This is an entry pattern, not proof that your aim is bad. Your first contact is either being lost or not being traded, while the team opening record is closer to even.',
-          drill:
-            'Next 3 games: take first contact only with a flash, drone or a teammate within trade distance. If you are not the entry, hold the second angle and trade instead of peeking first. On attack, send utility first and enter as a pair.',
+            : supportRole
+              ? `As a ${role.toLowerCase()}, first contact usually should not fall to you by default, so read this with that in mind: when you are taking the first duel, your setup or your teammate's contact timing is probably off, rather than your aim being the problem.`
+              : 'This is an entry pattern, not proof that your aim is bad. Your first contact is either being lost or not being traded, while the team opening record is closer to even.',
+          drill: supportRole
+            ? 'Next 3 games: do not be the first player into contact unless your utility is already down and a teammate is swinging with you. Play the second angle, call the enemy\'s last position, and trade your entry instead of duelling first.'
+            : 'Next 3 games: take first contact only with a flash, drone or a teammate within trade distance. If you are not the entry, hold the second angle and trade instead of peeking first. On attack, send utility first and enter as a pair.',
           metric: 'Win 50% of your next 10 opening duels, or cut first deaths by 30%.',
           confidence,
           sample,
-          score: 38 + (50 - winRate) * 0.9 + Math.min(duels, 20) * 0.35
+          score: 32 + (50 - winRate) * 0.7 + Math.min(duels, 20) * 0.3
         })
       );
     }
@@ -126,7 +134,7 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
           metric: 'Trade at least 55% of supported deaths over the next 15 team deaths.',
           confidence,
           sample,
-          score: 42 + (55 - teamPct) * 0.9 + Math.min(supported, 25) * 0.3
+          score: 30 + (55 - teamPct) * 0.55 + Math.min(supported, 25) * 0.3
         })
       );
     }
@@ -162,7 +170,7 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
           metric: 'Get untraded deaths below 55% over your next 10 deaths.',
           confidence,
           sample,
-          score: 33 + (untradedPct - 45) * 0.9 + Math.min(a.trades.deaths, 30) * 0.25
+          score: 28 + (untradedPct - 45) * 0.6 + Math.min(a.trades.deaths, 30) * 0.25
         })
       );
     }
@@ -199,6 +207,43 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
         })
       );
     }
+  }
+
+  // 3a2) Eco/force rounds leaking even when full buys are fine. This is the
+  // opposite pattern to the block above and needs its own trigger, otherwise
+  // a player can bleed rounds on cheap buys while looking "fine" overall.
+  if (
+    a &&
+    !insights.some((i) => i.category === 'economy') &&
+    a.economy.ecoForce.rounds >= 8 &&
+    a.economy.ecoForce.wr !== null &&
+    a.economy.ecoForce.wr <= 38 &&
+    a.economy.full.wr !== null &&
+    a.economy.full.wr > a.economy.ecoForce.wr
+  ) {
+    const eco = a.economy.ecoForce;
+    const ecoWr = eco.wr ?? 0;
+    insights.push(
+      baseInsight({
+        id: 'economy-eco',
+        category: 'economy',
+        title: 'Fix eco and force rounds',
+        claim: `Eco/force rounds: ${eco.wins}-${eco.rounds - eco.wins} (${ecoWr}%) over ${eco.rounds} rounds, against ${a.economy.full.wr}% on full buys.`,
+        evidence: [
+          buyLine(eco.rounds, eco.wins, eco.wr, 'Eco/force'),
+          buyLine(a.economy.full.rounds, a.economy.full.wins, a.economy.full.wr, 'Full buy'),
+          a.economy.myAvgLoadout !== null ? `Your average loadout value: ${a.economy.myAvgLoadout}` : 'Loadout values parsed from v4'
+        ],
+        inference:
+          'Your full buys convert but your cheap rounds do not. That usually means eco rounds are being treated as throwaway rounds instead of one grouped, close-range fight, so the enemy banks ults and rifles for free.',
+        drill:
+          'Next 3 games: on ecos, buy as a team plan, not five separate saves. Pick one close-range fight together (shotguns/Stingers in a choke), or fully save with intent and play for exits as a group. On forces, agree the one site and the utility combo before the round starts.',
+        metric: 'Win at least 40% of your next 10 eco/force rounds.',
+        confidence: confidenceFor(eco.rounds, 50 - ecoWr, 25, 15),
+        sample,
+        score: 30 + (45 - ecoWr) * 0.7 + Math.min(eco.rounds, 25) * 0.3
+      })
+    );
   }
 
   // 3b) Pistol rounds are their own economy problem.
@@ -386,6 +431,57 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
     );
   }
 
+  // 7b) Reset discipline: getting a kill then dying in the same round hands
+  // the man-advantage straight back. Countable from round K/D in v4 detail.
+  if (a && a.resetDeaths >= 4 && a.resetDeathPct !== null && a.resetDeathPct >= 30 && a.detailDeaths >= 12) {
+    insights.push(
+      baseInsight({
+        id: 'reset',
+        category: 'positioning',
+        title: 'Reset after the kill',
+        claim: `In ${a.resetDeaths} rounds you got a kill and then died in the same round (${a.resetDeathPct}% of your enemy deaths).`,
+        evidence: [
+          `${a.resetDeaths} kill-then-die rounds across ${a.detailRounds} detailed rounds`,
+          `${a.trades.kills} trade kills and ${a.kastPct ?? '—'}% KAST in the same sample`,
+          ...a.deathExamples.slice(0, 1).map((e) => `Example: ${e.map} round ${e.round} at ${e.sec}s`)
+        ],
+        inference:
+          'You are converting sightings into kills, then immediately giving the round back by re-peeking from the same angle. That is a reset habit, not an aim problem: the enemy knows exactly where you are after the first kill.',
+        drill:
+          'Next 3 games: after every kill, move. Swing off the angle, tuck behind cover, or call for a flash before any re-peek. If a teammate is with you, let them take the next contact while you reset.',
+        metric: 'Cut kill-then-die rounds below 20% of your deaths over the next 15 deaths.',
+        confidence: confidenceFor(a.detailDeaths, a.resetDeathPct - 20, 25, 15),
+        sample,
+        score: 27 + (a.resetDeathPct - 20) * 0.7 + Math.min(a.resetDeaths, 15) * 0.4
+      })
+    );
+  }
+
+  // 7c) Late-round deaths: dying after 60s with no round impact left.
+  if (a && a.detailDeaths >= 15 && a.lateDeathPct !== null && a.lateDeathPct >= 30) {
+    insights.push(
+      baseInsight({
+        id: 'late-death',
+        category: 'timing',
+        title: 'Stop dying late for nothing',
+        claim: `${a.lateDeathPct}% of your enemy deaths happen after 60 seconds in the round (${a.lateDeaths} deaths).`,
+        evidence: [
+          `${a.lateDeaths} of ${a.detailDeaths} detailed deaths after 60s`,
+          a.postPlantDeaths > 0 ? `${a.postPlantDeaths} deaths happened after the spike was planted` : 'Post-plant deaths tracked from plant timestamps',
+          ...a.deathExamples.slice(0, 1).map((e) => `Example: ${e.map} round ${e.round} at ${e.sec}s`)
+        ],
+        inference:
+          'Late deaths usually mean overstaying for one more peek or hunting exit kills while the round is already decided. Sometimes that is fine on a save, but as a habit it throws man-advantages away.',
+        drill:
+          'Next 3 games: after 45 seconds, only take a fight that changes the round. On attack post-plant, play crossfires around the spike. On defense, if you are somewhere with no trade partner, fall back and live instead of peeking alone late.',
+        metric: 'Cut deaths after 60s below 20% over your next 15 recorded deaths.',
+        confidence: confidenceFor(a.detailDeaths, a.lateDeathPct - 20, 25, 12),
+        sample,
+        score: 25 + (a.lateDeathPct - 20) * 0.7 + Math.min(a.lateDeaths, 15) * 0.3
+      })
+    );
+  }
+
   // 8) Repeated death location. Requires callouts, so it is unavailable offline.
   if (a && a.detailDeaths >= 8 && a.callouts.length) {
     const top = a.callouts[0];
@@ -400,7 +496,14 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
           evidence: [
             `${top.callout}: ${top.deaths} labeled deaths (${top.pct}% of ${a.labeledDeaths} labeled deaths)`,
             second ? `Next most common: ${second.callout} ${second.deaths} (${second.pct}%)` : 'No other callout stands out',
-            `${a.firstDeathCallouts[0] ? `Most common first-death area: ${a.firstDeathCallouts[0].callout} (${a.firstDeathCallouts[0].deaths})` : 'First-death locations tracked'}`
+            `${a.firstDeathCallouts[0] ? `Most common first-death area: ${a.firstDeathCallouts[0].callout} (${a.firstDeathCallouts[0].deaths})` : 'First-death locations tracked'}`,
+            ...(a.deathExamples.find((e) => e.callout === top.callout)
+              ? [
+                  `Example: ${a.deathExamples.find((e) => e.callout === top.callout)!.map} round ${
+                    a.deathExamples.find((e) => e.callout === top.callout)!.round
+                  } at ${a.deathExamples.find((e) => e.callout === top.callout)!.sec}s`
+                ]
+              : [])
           ],
           inference:
             'You are repeatedly dying in the same area. Inference: route, spacing or angle choice there is predictable.',
@@ -425,10 +528,20 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
         evidence: [
           `${record(s)} (${wrText(s.winRate)} WR, draws excluded)`,
           a?.survivalPct !== null && a?.survivalPct !== undefined ? `You survive ${a.survivalPct}% of detailed rounds` : 'Survival rate needs v4 detail',
-          a?.adr !== null && a?.adr !== undefined ? `${a.adr} ADR` : 'ADR needs v4 detail'
+          a?.adr !== null && a?.adr !== undefined ? `${a.adr} ADR` : 'ADR needs v4 detail',
+          ...(a?.lobbyKdPercentile !== null && a?.lobbyKdPercentile !== undefined
+            ? [`Lobby-relative K/D: you sit at the ${a.lobbyKdPercentile}th percentile of players in these matches`]
+            : []),
+          ...(a?.trend.delta !== null && a?.trend.delta !== undefined
+            ? [
+                `Form trend: K/D ${a.trend.newerKd} in your newest detailed games vs ${a.trend.olderKd} in the older half (${a.trend.delta > 0 ? '+' : ''}${a.trend.delta})`
+              ]
+            : [])
         ],
         inference:
-          'You are dying more than you kill. Inference: this is a survivability and fight-selection issue, not just aim.',
+          a?.lobbyKdPercentile !== null && a?.lobbyKdPercentile !== undefined && a.lobbyKdPercentile < 25
+            ? 'You are dying more than you kill, and that is against the actual players in these lobbies, not just in absolute terms. This is a survivability and fight-selection issue, not just aim.'
+            : 'You are dying more than you kill. Inference: this is a survivability and fight-selection issue, not just aim.',
         drill:
           'Next 3 games: after every kill, reset to cover instead of re-peeking. Take one fight at a time and let your team utility start the round.',
         metric: 'Raise K/D above 0.95 over your next 10 games.',
@@ -560,15 +673,41 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
   return insights.sort((x, y) => y.score - x.score || x.category.localeCompare(y.category));
 }
 
+const INSIGHT_FAMILIES: Record<string, string> = {
+  entry: 'spacing',
+  trade: 'spacing',
+  team: 'spacing',
+  timing: 'spacing',
+  economy: 'economy',
+  pistol: 'economy',
+  side: 'side',
+  map: 'map',
+  agent: 'agent',
+  positioning: 'positioning',
+  survivability: 'survivability',
+  aim: 'aim',
+  strength: 'strength',
+  sample: 'sample'
+};
+
+function insightFamily(category: string): string {
+  return INSIGHT_FAMILIES[category] ?? category;
+}
+
 export function buildCoachPlan(summary: PlayerSummary, advanced: AdvancedStats | null): CoachPlan {
   const insights = buildInsights(summary, advanced);
   const primary = insights[0] ?? null;
-  const seen = new Set<string>();
-  if (primary) seen.add(primary.category);
+  // One family per card: entry/trade/team/timing are all the same spacing
+  // problem wearing different hats, so showing two of them as "primary +
+  // next check" wastes the player's attention. The next checks must come
+  // from different families (economy, map, aim...) instead.
+  const seenFamilies = new Set<string>();
+  if (primary) seenFamilies.add(insightFamily(primary.category));
   const nextChecks: Insight[] = [];
   for (const insight of insights.slice(1)) {
-    if (seen.has(insight.category)) continue;
-    seen.add(insight.category);
+    const family = insightFamily(insight.category);
+    if (seenFamilies.has(family)) continue;
+    seenFamilies.add(family);
     nextChecks.push(insight);
     if (nextChecks.length >= 2) break;
   }

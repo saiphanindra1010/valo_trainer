@@ -87,6 +87,11 @@ function advancedBlock(a: AdvancedStats): string {
         )
         .join('; ') || 'n/a'
     }. Positions are kill-feed snapshots only, not continuous tracking.`,
+    `Role and form: main role ${a.role ?? 'unknown'}. Lobby-relative percentiles (100 = best in lobby): K/D ${num(a.lobbyKdPercentile)}, ACS ${num(a.lobbyAcsPercentile)}. Form trend: newer-half K/D ${num(a.trend.newerKd)} vs older-half ${num(a.trend.olderKd)}.`,
+    `Aim and reset shape: damage per kill ${num(a.damagePerKill)}, damage dealt/received ${num(a.damageRatio)}. Kill shares by weapon class: rifle ${a.weaponClasses.rifle}, Operator ${a.weaponClasses.operator}, pistol ${a.weaponClasses.pistol}, ability ${a.weaponClasses.ability}, other ${a.weaponClasses.other}. Rounds where you got a kill then died the same round: ${a.resetDeaths} (${pct(a.resetDeathPct)} of enemy deaths). Deaths after 60s: ${a.lateDeaths} (${pct(a.lateDeathPct)}); after the spike was planted: ${a.postPlantDeaths}.`,
+    `Round conversion: team first-blood rounds won ${pct(a.firstBloodRoundWinPct)}; team first-death rounds won ${pct(a.firstDeathRoundWinPct)}. Deaths while your team was numerically ahead: ${a.aheadDeaths}, rounds won then ${pct(a.aheadDeathWinPct)}.`,
+    `Ability use (aggregate only, provider gives no per-round timing): ${a.abilityCasts} casts, ${num(a.castsPerRound)} per detailed round.`,
+    `Death examples for VOD references: ${a.deathExamples.map((e) => `${e.map} round ${e.round} at ${e.sec}s`).join('; ') || 'n/a'}.`,
     `Attack side ${a.sides.attack.wins}-${a.sides.attack.losses} (${pct(a.sides.attack.wr)}). Defense side ${
       a.sides.defense.wins
     }-${a.sides.defense.losses} (${pct(a.sides.defense.wr)}).`,

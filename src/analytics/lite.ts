@@ -1,6 +1,19 @@
 import { AgentRecord, LiteMatch, MapRecord, PlayerSummary } from '../data/types';
 import { AdvancedStats, BuyStats, SideStats, TeammateAggregate, emptyBuy, emptySide, emptyTeamContext } from './types';
 
+const RIFLE_WEAPONS = new Set(['vandal', 'phantom', 'bulldog', 'guardian']);
+const PISTOL_WEAPONS = new Set(['classic', 'ghost', 'sheriff', 'shorty', 'frenzy']);
+const KNOWN_GUNS = new Set([
+  'spectre',
+  'stinger',
+  'judge',
+  'bucky',
+  'ares',
+  'odin',
+  'marshal',
+  'outlaw'
+]);
+
 function safeNumber(n: unknown): number {
   const v = Number(n);
   return Number.isFinite(v) ? v : 0;
@@ -193,7 +206,26 @@ function emptyAdvanced(): AdvancedStats {
     killedByWeapons: [],
     killWeapons: [],
     roundsWon: 0,
-    roundsLost: 0
+    roundsLost: 0,
+    abilityCasts: 0,
+    castsPerRound: null,
+    damagePerKill: null,
+    damageRatio: null,
+    resetDeaths: 0,
+    resetDeathPct: null,
+    lateDeaths: 0,
+    lateDeathPct: null,
+    firstBloodRoundWinPct: null,
+    firstDeathRoundWinPct: null,
+    aheadDeaths: 0,
+    aheadDeathWinPct: null,
+    postPlantDeaths: 0,
+    lobbyKdPercentile: null,
+    lobbyAcsPercentile: null,
+    weaponClasses: { rifle: 0, operator: 0, pistol: 0, ability: 0, other: 0 },
+    deathExamples: [],
+    role: null,
+    trend: { newerKd: null, olderKd: null, delta: null }
   };
 }
 
@@ -222,6 +254,22 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
   const killedByCounts = new Map<string, number>();
   const killWeaponCounts = new Map<string, number>();
   const mateAgg = new Map<string, TeammateAggregate>();
+  let damageReceived = 0;
+  let detailKills = 0;
+  let fbRounds = 0;
+  let fbWins = 0;
+  let fdRounds = 0;
+  let fdWins = 0;
+  let aheadDeaths = 0;
+  let aheadWins = 0;
+  let lobbyKdSum = 0;
+  let lobbyKdCount = 0;
+  let lobbyAcsSum = 0;
+  let lobbyAcsCount = 0;
+  const roleCounts = new Map<string, number>();
+  const sortedDetailed = [...detailed].sort(
+    (x, y) => Date.parse(y.startedAt) - Date.parse(x.startedAt) || y.id.localeCompare(x.id)
+  );
 
   for (const match of detailed) {
     const d = match.detail!;
@@ -294,6 +342,51 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
     headshotHits += d.myStats.headshotHits;
     totalHits += d.myStats.headshotHits + d.myStats.bodyshotHits + d.myStats.legshotHits;
     damageDealt += d.myStats.damageDealt;
+    damageReceived += d.myStats.damageReceived;
+    detailKills += d.myStats.kills;
+    out.abilityCasts += d.myStats.abilityCasts;
+    if (d.agentRole) roleCounts.set(d.agentRole, (roleCounts.get(d.agentRole) ?? 0) + 1);
+    if (d.lobby.kdPercentile !== null) {
+      lobbyKdSum += d.lobby.kdPercentile;
+      lobbyKdCount += 1;
+    }
+    if (d.lobby.acsPercentile !== null) {
+      lobbyAcsSum += d.lobby.acsPercentile;
+      lobbyAcsCount += 1;
+    }
+    out.resetDeaths += d.rounds.filter((r) => r.myKills > 0 && r.myDeaths > 0).length;
+    for (const r of d.rounds) {
+      if (r.teamFirstBlood) {
+        fbRounds += 1;
+        if (r.won) fbWins += 1;
+      }
+      if (r.teamFirstDeath) {
+        fdRounds += 1;
+        if (r.won) fdWins += 1;
+      }
+    }
+    const wonByRound = new Map(d.rounds.map((r) => [r.round, r.won]));
+    for (const death of d.deaths) {
+      if (
+        death.teammatesAlive !== undefined &&
+        death.enemiesAlive !== undefined &&
+        death.teammatesAlive > death.enemiesAlive
+      ) {
+        aheadDeaths += 1;
+        if (wonByRound.get(death.round)) aheadWins += 1;
+      }
+    }
+    if (out.deathExamples.length < 6) {
+      for (const death of d.deaths.slice(0, 2)) {
+        if (out.deathExamples.length >= 6) break;
+        out.deathExamples.push({
+          map: match.map,
+          round: death.round,
+          sec: Math.round(death.timeInRoundMs / 1000),
+          callout: death.callout ?? null
+        });
+      }
+    }
     damageRounds += rounds;
     kastRounds += d.rounds.filter((r) => r.kast).length;
     survivalRounds += d.rounds.filter((r) => r.myDeaths === 0).length;
@@ -326,6 +419,8 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
       }
       const weapon = (death.weapon ?? 'Unknown').trim() || 'Unknown';
       killedByCounts.set(weapon, (killedByCounts.get(weapon) ?? 0) + 1);
+      if (death.timeInRoundMs > 60000) out.lateDeaths += 1;
+      if (death.afterPlant) out.postPlantDeaths += 1;
     }
     for (const kill of d.killWeapons) {
       const weapon = (kill.weapon ?? 'Unknown').trim() || 'Unknown';
@@ -385,6 +480,43 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
   out.team.mates = [...mateAgg.values()].sort(
     (a, b) => b.games - a.games || b.kills - a.kills || a.name.localeCompare(b.name)
   );
+
+  out.castsPerRound = out.detailRounds ? Number((out.abilityCasts / out.detailRounds).toFixed(2)) : null;
+  out.damagePerKill = detailKills > 0 ? Math.round(damageDealt / detailKills) : null;
+  out.damageRatio = damageReceived > 0 ? Number((damageDealt / damageReceived).toFixed(2)) : null;
+  out.resetDeathPct = playerEnemyDeaths ? Math.round((out.resetDeaths / playerEnemyDeaths) * 100) : null;
+  out.lateDeathPct = playerEnemyDeaths ? Math.round((out.lateDeaths / playerEnemyDeaths) * 100) : null;
+  out.firstBloodRoundWinPct = fbRounds ? Math.round((fbWins / fbRounds) * 100) : null;
+  out.firstDeathRoundWinPct = fdRounds ? Math.round((fdWins / fdRounds) * 100) : null;
+  out.aheadDeaths = aheadDeaths;
+  out.aheadDeathWinPct = aheadDeaths ? Math.round((aheadWins / aheadDeaths) * 100) : null;
+  out.lobbyKdPercentile = lobbyKdCount ? Math.round(lobbyKdSum / lobbyKdCount) : null;
+  out.lobbyAcsPercentile = lobbyAcsCount ? Math.round(lobbyAcsSum / lobbyAcsCount) : null;
+  out.role = [...roleCounts.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0]?.[0] ?? null;
+  for (const [weapon, kills] of killWeaponCounts) {
+    const w = weapon.toLowerCase();
+    if (w === 'operator') out.weaponClasses.operator += kills;
+    else if (RIFLE_WEAPONS.has(w)) out.weaponClasses.rifle += kills;
+    else if (PISTOL_WEAPONS.has(w)) out.weaponClasses.pistol += kills;
+    else if (w === 'unknown' || w === 'null') out.weaponClasses.other += kills;
+    else if (KNOWN_GUNS.has(w)) out.weaponClasses.other += kills;
+    else out.weaponClasses.ability += kills;
+  }
+  if (sortedDetailed.length >= 4) {
+    const half = Math.floor(sortedDetailed.length / 2);
+    const kdOf = (list: typeof sortedDetailed): number | null => {
+      const k = list.reduce((sum, m) => sum + (m.detail?.myStats.kills ?? 0), 0);
+      const d = list.reduce((sum, m) => sum + (m.detail?.myStats.deaths ?? 0), 0);
+      return d > 0 ? Number((k / d).toFixed(2)) : null;
+    };
+    const newerKd = kdOf(sortedDetailed.slice(0, half));
+    const olderKd = kdOf(sortedDetailed.slice(half));
+    out.trend = {
+      newerKd,
+      olderKd,
+      delta: newerKd !== null && olderKd !== null ? Number((newerKd - olderKd).toFixed(2)) : null
+    };
+  }
 
   const totalDeaths = out.detailDeaths || 1;
   const labeledDeaths = out.labeledDeaths || 1;

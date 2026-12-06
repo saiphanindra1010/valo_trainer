@@ -267,6 +267,23 @@ export async function renderDashboardHtml(res: FetchResult, report: DashboardRep
           adv.trades.tradedPct === null ? '—' : `${adv.trades.tradedPct}%`,
           `${adv.trades.tradedDeaths} traded / ${adv.trades.deaths} deaths`
         ],
+        ['Damage / kill', num(adv.damagePerKill), `dealt/received ${num(adv.damageRatio)}`],
+        ['Ability casts', num(adv.castsPerRound), `${adv.abilityCasts} casts in detailed games`],
+        [
+          'Lobby K/D percentile',
+          num(adv.lobbyKdPercentile),
+          adv.role ? `main role: ${adv.role}` : '100 = best K/D in lobby'
+        ],
+        [
+          'Kill-then-died',
+          num(adv.resetDeathPct, '%'),
+          `${adv.resetDeaths} rounds reset badly`
+        ],
+        [
+          'Late deaths',
+          num(adv.lateDeathPct, '%'),
+          `${adv.lateDeaths} deaths after 60s`
+        ],
         [
           'Attack side',
           adv.sides.attack.wr === null ? '—' : `${adv.sides.attack.wr}%`,
@@ -500,6 +517,7 @@ ${
     <p><strong>KAST.</strong> A round counts if you got a kill, an assist, survived, or your death was traded within 5 seconds.</p>
     <p><strong>Trades.</strong> A death is traded when a teammate kills the killer within 5 seconds. A trade kill is your kill on an enemy who had just killed a teammate within 5 seconds.</p>
     <p><strong>Spacing.</strong> "Support range" means at least one living teammate was within ${report.supportRadius} world units at the kill-feed snapshot (roughly one swing/trade distance). Positions come from Riot's per-kill snapshots, not continuous tracking, so a death with no snapshot stays unlabeled.</p>
+    <p><strong>Holistic dimensions.</strong> Aim uses damage per kill, dealt/received ratio, weapon-class kill shares and headshot-hit distribution (never per-death headshots). Movement/reset uses kill-then-die rounds, late deaths after 60s and post-plant deaths from plant timestamps. Decisions use first-blood/first-death round conversion and deaths while numerically ahead. Ability use is aggregate casts per round only, because the provider exposes no per-round cast timing. Lobby percentiles rank you against the other nine players in the same matches.</p>
     <p><strong>Opening duels.</strong> First blood or first death. Opening win rate is first bloods divided by opening duels.</p>
     <p><strong>Buy types.</strong> Pistol rounds are rounds 1 and 13. Other rounds use the team's average loadout value: under 1500 eco, 1500-2999 force, 3000+ full buy.</p>
     <p><strong>Death locations.</strong> Riot world coordinates projected with the official minimap transform. Callouts are the nearest valorant-api callout within ${MAX_CALLOUT_DISTANCE} world units; deaths outside that radius stay unlabeled.</p>

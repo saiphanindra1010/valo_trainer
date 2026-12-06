@@ -93,6 +93,19 @@ const DEMO_MAPS: DemoMap[] = [
 ];
 
 const AGENTS = ['Jett', 'Reyna', 'Omen', 'Sova', 'Raze', 'Killjoy', 'Phoenix', 'Sage', 'Fade', 'Chamber'];
+
+const AGENT_ROLES: Record<string, string> = {
+  Jett: 'Duelist',
+  Reyna: 'Duelist',
+  Omen: 'Controller',
+  Sova: 'Initiator',
+  Raze: 'Duelist',
+  Killjoy: 'Sentinel',
+  Phoenix: 'Duelist',
+  Sage: 'Sentinel',
+  Fade: 'Initiator',
+  Chamber: 'Sentinel'
+};
 const BUY_PLAN: Exclude<BuyType, 'unknown'>[] = ['full', 'full', 'full', 'force', 'full', 'eco', 'full', 'full'];
 const KILL_WEAPONS = ['Vandal', 'Phantom', 'Operator', 'Sheriff', 'Classic'];
 const DEATH_WEAPONS = ['Vandal', 'Phantom', 'Operator', 'Sheriff', 'Classic', 'Spectre', 'Judge'];
@@ -233,8 +246,12 @@ function buildDemoDetail(
     const firstBlood = myKills > 0 && rand() < 0.16;
     const firstDeath = myDeaths === 1 && !firstBlood && rand() < 0.18;
     const deathTraded = myDeaths === 1 && rand() < 0.45;
-    if (firstBlood) teamFirstBloods += 1;
-    if (firstDeath) teamFirstDeaths += 1;
+    // Derived without consuming rand() so the deterministic demo stream (and
+    // the exact death markers the tests pin) stays stable.
+    const teamFirstBlood = firstBlood || (myKills > 0 && myDeaths === 0);
+    const teamFirstDeath = firstDeath || (myDeaths === 1 && myKills === 0);
+    if (teamFirstBlood) teamFirstBloods += 1;
+    if (teamFirstDeath) teamFirstDeaths += 1;
     if (myDeaths === 1) {
       const support = deathTraded || rand() < 0.35;
       if (support) {
@@ -311,10 +328,12 @@ function buildDemoDetail(
         killerPuuid: 'demo-opponent',
         killerAgent: pick(rand, AGENTS),
         killerTeam: team === 'red' ? 'blue' : 'red',
-        assistants: rand() < 0.2 ? 1 : 0
+        assistants: rand() < 0.2 ? 1 : 0,
+        afterPlant: plant && timeInRoundMs > 40000
       });
     }
 
+    const demoPlantSite = plant ? pick(rand, ['A', 'B', 'C']) : null;
     rounds.push({
       round: r,
       won,
@@ -329,10 +348,15 @@ function buildDemoDetail(
       myDamageToPlayers: damage,
       firstBlood,
       firstDeath,
+      teamFirstBlood,
+      teamFirstDeath,
       deathTraded,
       kast: myKills > 0 || myAssists > 0 || myDeaths === 0 || deathTraded,
       plant,
-      plantSite: plant ? pick(rand, ['A', 'B', 'C']) : null,
+      plantSite: demoPlantSite,
+      planted: plant,
+      roundPlantSite: demoPlantSite,
+      plantTimeMs: plant ? 40000 : null,
       defuse,
       clutch,
       ace,
@@ -371,6 +395,7 @@ function buildDemoDetail(
     puuid,
     team,
     agent,
+    agentRole: AGENT_ROLES[agent] ?? null,
     rank: 'Platinum 2',
     rounds,
     sideSplit,
@@ -425,7 +450,11 @@ function buildDemoDetail(
       loadoutAvg: Math.round(rounds.reduce((a, rr) => a + (rr.myLoadout ?? 0), 0) / Math.max(1, rounds.length))
     },
     buyStats,
-    teamScore: { red, blue }
+    teamScore: { red, blue },
+    lobby: {
+      kdPercentile: Math.max(5, Math.min(95, Math.round((deathsTotal > 0 ? killsTotal / deathsTotal : 1) * 45))),
+      acsPercentile: Math.max(5, Math.min(95, Math.round((deathsTotal > 0 ? killsTotal / deathsTotal : 1) * 40 + 10)))
+    }
   };
 }
 

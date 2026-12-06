@@ -114,6 +114,37 @@ export interface AdvancedStats {
   killWeapons: { weapon: string; kills: number; pct: number }[];
   roundsWon: number;
   roundsLost: number;
+  /** Aggregate ability casts (provider exposes per-match totals, not per-round timing). */
+  abilityCasts: number;
+  castsPerRound: number | null;
+  /** Damage dealt / damage received across detailed matches. */
+  damagePerKill: number | null;
+  damageRatio: number | null;
+  /** Rounds where the player got a kill and then died in the same round. */
+  resetDeaths: number;
+  resetDeathPct: number | null;
+  /** Enemy deaths after 60s in the round. */
+  lateDeaths: number;
+  lateDeathPct: number | null;
+  /** Round win rate when your team got first blood / had the first death. */
+  firstBloodRoundWinPct: number | null;
+  firstDeathRoundWinPct: number | null;
+  /** Deaths while your team was numerically ahead, and rounds won in those cases. */
+  aheadDeaths: number;
+  aheadDeathWinPct: number | null;
+  /** Enemy deaths after the spike was planted. */
+  postPlantDeaths: number;
+  /** Mean lobby percentile (0-100) for K/D and ACS across detailed matches. */
+  lobbyKdPercentile: number | null;
+  lobbyAcsPercentile: number | null;
+  /** Kill shares by weapon class (classified from v4 weapon names). */
+  weaponClasses: { rifle: number; operator: number; pistol: number; ability: number; other: number };
+  /** Concrete death examples (map/round/time) so claims can be VOD-checked. */
+  deathExamples: { map: string; round: number; sec: number; callout: string | null }[];
+  /** Most common agent role in the detailed sample. */
+  role: string | null;
+  /** Form trend: K/D in the newest half vs older half of detailed matches. */
+  trend: { newerKd: number | null; olderKd: number | null; delta: number | null };
 }
 
 export type InsightCategory =

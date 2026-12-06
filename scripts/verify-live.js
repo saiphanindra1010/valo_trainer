@@ -94,6 +94,20 @@ function validateMatch(match, failures, warnings) {
   if (detail.deaths.some((death) => death.nearestTeammate && !(death.nearestTeammate.distance >= 0))) {
     fail(failures, `${label}: invalid nearest-teammate distance`);
   }
+  if (detail.rounds.filter((round) => round.teamFirstBlood).length !== detail.teamFirstBloods) {
+    fail(failures, `${label}: round team-first-blood flags do not sum to the total`);
+  }
+  if (detail.rounds.filter((round) => round.teamFirstDeath).length !== detail.teamFirstDeaths) {
+    fail(failures, `${label}: round team-first-death flags do not sum to the total`);
+  }
+  if (detail.rounds.some((round) => round.plantTimeMs !== null && round.plantTimeMs !== undefined && !(round.plantTimeMs >= 0))) {
+    fail(failures, `${label}: invalid plant time`);
+  }
+  if (detail.lobby) {
+    for (const pct of [detail.lobby.kdPercentile, detail.lobby.acsPercentile]) {
+      if (pct !== null && (pct < 0 || pct > 100)) fail(failures, `${label}: lobby percentile out of range`);
+    }
+  }
   if (detail.deaths.some((death) => death.killerPuuid === detail.puuid)) {
     fail(failures, `${label}: self-kill survived into the death log`);
   }

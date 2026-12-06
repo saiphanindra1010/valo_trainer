@@ -53,6 +53,62 @@ function drawDetail() {
   });
 }
 
+test('coach plan never shows two spacing/trade insights in one card', () => {
+  const match = drawDetail();
+  const summary = summarize([match, drawDetail(), drawDetail()]);
+  const advanced = buildAdvanced([match]);
+  assert.ok(advanced);
+  // Force every trade-family trigger plus an economy trigger at once.
+  advanced.trades.deaths = 40;
+  advanced.trades.tradedDeaths = 4;
+  advanced.trades.untradedDeaths = 36;
+  advanced.trades.tradedPct = 10;
+  advanced.team.deathsWithSupport = 60;
+  advanced.team.supportedDeathsTraded = 10;
+  advanced.team.supportedDeathsUntraded = 50;
+  advanced.team.supportedDeathTradePct = 17;
+  advanced.opening.firstBloods = 2;
+  advanced.opening.firstDeaths = 18;
+  advanced.opening.duels = 20;
+  advanced.opening.winRate = 10;
+  advanced.economy.full = { rounds: 20, wins: 4, losses: 16, wr: 20 };
+  advanced.economy.ecoForce = { rounds: 12, wins: 7, losses: 5, wr: 58 };
+
+  const plan = buildCoachPlan(summary, advanced);
+  assert.ok(plan.primary);
+  const spacing = new Set(['entry', 'trade', 'team', 'timing']);
+  const shown = [plan.primary.category, ...plan.nextChecks.map((i) => i.category)];
+  const spacingShown = shown.filter((c) => spacing.has(c));
+  assert.equal(spacingShown.length, 1, `expected exactly one spacing insight on the card, got: ${shown.join(', ')}`);
+  assert.ok(
+    plan.primary.category === 'economy' || plan.nextChecks.some((i) => i.category === 'economy'),
+    'economy should surface on the card as a different-family insight'
+  );
+});
+
+test('advanced aggregates carry resets, lobby percentiles, casts and examples', () => {
+  const match = drawDetail();
+  const advanced = buildAdvanced([match]);
+  assert.ok(advanced);
+  const rounds = match.detail.rounds;
+  assert.equal(advanced.resetDeaths, rounds.filter((r) => r.myKills > 0 && r.myDeaths > 0).length);
+  assert.equal(advanced.lateDeaths, match.detail.deaths.filter((d) => d.timeInRoundMs > 60000).length);
+  assert.ok(advanced.lobbyKdPercentile !== null && advanced.lobbyKdPercentile >= 0 && advanced.lobbyKdPercentile <= 100);
+  assert.ok(advanced.castsPerRound !== null && advanced.castsPerRound > 0);
+  assert.ok(advanced.damagePerKill !== null && advanced.damagePerKill > 0);
+  assert.ok(advanced.deathExamples.length > 0);
+  assert.equal(advanced.deathExamples[0].map, 'Ascent');
+  for (const r of rounds) {
+    assert.equal(typeof r.teamFirstBlood, 'boolean');
+    assert.ok(r.plantTimeMs === null || r.plantTimeMs >= 0);
+  }
+  assert.equal(
+    rounds.filter((r) => r.teamFirstBlood).length,
+    match.detail.teamFirstBloods,
+    'round team-first-blood flags must sum to the match total'
+  );
+});
+
 test('win rate excludes draws instead of counting them as losses', () => {
   const matches = [
     F.liteMatch({ id: 'w', outcome: 'win', won: true, startedAt: '2026-01-03T00:00:00.000Z' }),

@@ -14,7 +14,7 @@ import {
   TeammateContext
 } from './types';
 import { normalizeMode, queueClass } from './modes';
-import { getMapMeta, nearestCallout, rankNameForTier, MAX_CALLOUT_DISTANCE } from './valorantApi';
+import { getAgentRole, getMapMeta, nearestCallout, rankNameForTier, MAX_CALLOUT_DISTANCE } from './valorantApi';
 import type { MapMeta } from './mapTypes';
 
 const BASE = 'https://api.henrikdev.xyz';
@@ -906,7 +906,8 @@ export function parseV4Match(
   raw: any,
   stored: LiteMatch,
   puuid: string,
-  mapMeta: MapMeta | null
+  mapMeta: MapMeta | null,
+  agentRole: string | null = null
 ): MatchDetail {
   const data = raw?.data ?? raw ?? {};
   const players: any[] = Array.isArray(data.players) ? data.players : [];
@@ -1120,8 +1121,10 @@ export function parseV4Match(
     if (firstDeath) firstDeaths += 1;
     const openingKillerTeam = String(firstKill?.killer?.team ?? r.first_blood?.team ?? '').toLowerCase();
     const openingVictimTeam = String(firstKill?.victim?.team ?? '').toLowerCase();
-    if (openingKillerTeam === myTeam) teamFirstBloods += 1;
-    if (openingVictimTeam === myTeam) teamFirstDeaths += 1;
+    const teamFirstBlood = openingKillerTeam === myTeam;
+    const teamFirstDeath = openingVictimTeam === myTeam;
+    if (teamFirstBlood) teamFirstBloods += 1;
+    if (teamFirstDeath) teamFirstDeaths += 1;
 
     const teamStats = Array.isArray(r.stats)
       ? r.stats.filter((s: any) => teamOf(s?.player?.team) === myTeam)
@@ -1153,6 +1156,10 @@ export function parseV4Match(
     }
 
     const plant = String(r.plant?.player?.puuid ?? '') === puuid;
+    const planted = Boolean(r.plant);
+    const plantTimeRaw = Number(r.plant?.round_time_in_ms);
+    const plantTimeMs = planted && Number.isFinite(plantTimeRaw) && plantTimeRaw >= 0 ? plantTimeRaw : null;
+    const roundPlantSite = r.plant?.site ? String(r.plant.site) : null;
     const defuse = String(r.defuse?.player?.puuid ?? '') === puuid;
     if (plant) plants += 1;
     if (defuse) defuses += 1;
@@ -1193,10 +1200,15 @@ export function parseV4Match(
       myDamageToPlayers: null,
       firstBlood,
       firstDeath,
+      teamFirstBlood,
+      teamFirstDeath,
       deathTraded,
       kast: myKillsCount > 0 || myAssistCount > 0 || myDeathsCount === 0 || deathTraded,
       plant,
       plantSite: r.plant?.site ? String(r.plant.site) : null,
+      planted,
+      roundPlantSite,
+      plantTimeMs,
       defuse,
       clutch,
       ace,
@@ -1229,6 +1241,11 @@ export function parseV4Match(
     const context = positionContext.deathContext.get(
       deathContextKey(Number(kill.round ?? 0), Number(kill.time_in_round_in_ms ?? 0), String(kill.killer?.puuid ?? ''))
     );
+    const roundDetail = rounds.find((r) => r.round === Number(kill.round ?? 0));
+    const afterPlant =
+      roundDetail?.plantTimeMs !== null &&
+      roundDetail?.plantTimeMs !== undefined &&
+      Number(kill.time_in_round_in_ms ?? 0) > roundDetail.plantTimeMs;
     deaths.push({
       x,
       y,
@@ -1251,7 +1268,8 @@ export function parseV4Match(
       enemiesAlive: context?.enemiesAlive,
       nearestTeammate: context?.nearestTeammate ?? null,
       teammatesInSupportRange: context?.teammatesInSupportRange,
-      unavengedWithSupport: context?.unavengedWithSupport
+      unavengedWithSupport: context?.unavengedWithSupport,
+      afterPlant
     });
   }
   deaths.sort((a, b) => a.round - b.round || a.timeInRoundMs - b.timeInRoundMs);
@@ -1298,11 +1316,34 @@ export function parseV4Match(
     }
   }
 
+  // Lobby-relative percentiles: where the analysed player sits vs the other
+  // nine players in this exact match. Uses only this match's official stats.
+  const lobbyValue = (pick: (p: any) => number): number | null => {
+    const mine = pick(me);
+    const others = players.filter((p) => String(p?.puuid ?? '') !== puuid).map(pick).filter(Number.isFinite);
+    if (!Number.isFinite(mine) || others.length === 0) return null;
+    const below = others.filter((v) => v < mine).length + others.filter((v) => v === mine).length * 0.5;
+    return Math.round((below / others.length) * 100);
+  };
+  const lobby = {
+    kdPercentile: lobbyValue((p) => {
+      const st = p?.stats ?? {};
+      const d = Number(st.deaths ?? 0);
+      return d > 0 ? Number(st.kills ?? 0) / d : Number(st.kills ?? 0);
+    }),
+    acsPercentile: lobbyValue((p) => {
+      const st = p?.stats ?? {};
+      const r = rounds.length;
+      return r > 0 ? Number(st.score ?? 0) / r : Number(st.score ?? 0);
+    })
+  };
+
   return {
     matchId: String(data.metadata?.match_id ?? stored.id),
     puuid,
     team: myTeam,
     agent: String(me?.agent?.name ?? stored.agent),
+    agentRole,
     rank: me?.tier?.name ? String(me.tier.name) : null,
     rounds,
     sideSplit,
@@ -1343,7 +1384,8 @@ export function parseV4Match(
       loadoutAvg: Number.isFinite(Number(loadout.average)) ? Number(loadout.average) : null
     },
     buyStats,
-    teamScore
+    teamScore,
+    lobby
   };
 }
 async function fetchMatchDetail(matchId: string, affinity: string): Promise<any> {
@@ -1393,7 +1435,8 @@ async function enrichMatches(matches: LiteMatch[], affinity: string, limit: numb
       try {
         const raw = await fetchMatchDetail(match.id, affinity);
         const mapMeta = await getMapMeta(match.map).catch(() => null);
-        const detail = parseV4Match(raw, match, puuid, mapMeta);
+        const agentRole = await getAgentRole(match.agent).catch(() => null);
+        const detail = parseV4Match(raw, match, puuid, mapMeta, agentRole);
         const storedDeaths = match.deaths;
         match.detail = detail;
         match.deathsDetail = detail.deaths;

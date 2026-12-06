@@ -17,6 +17,7 @@ interface TimedCache<T> {
 let mapsCache: TimedCache<Map<string, MapMeta>> | null = null;
 let weaponsCache: TimedCache<Map<string, { name: string; icon: string }>> | null = null;
 let agentsCache: TimedCache<Map<string, string>> | null = null;
+let rolesCache: TimedCache<Map<string, string>> | null = null;
 let tiersCache: TimedCache<Map<number, string>> | null = null;
 const imageCache = new Map<string, { buf: Buffer; fetchedAt: number }>();
 
@@ -251,6 +252,34 @@ async function fetchAgents(): Promise<Map<string, string>> {
 export async function agentIconForName(name: string): Promise<string | null> {
   const map = await fetchAgents();
   return map.get(String(name ?? '').toLowerCase()) ?? null;
+}
+
+async function fetchRoles(): Promise<Map<string, string>> {
+  if (rolesCache && Date.now() - rolesCache.fetchedAt < CACHE_MS) return rolesCache.value;
+  try {
+    const res = await fetchWithTimeout(AGENTS_URL);
+    if (!res.ok) throw new Error(`valorant-api agents HTTP ${res.status}`);
+    const json: any = await res.json();
+    const byName = new Map<string, string>();
+    for (const a of json.data ?? []) {
+      const role = String(a?.role?.displayName ?? '').trim();
+      if (!a?.displayName || !role) continue;
+      byName.set(String(a.displayName).toLowerCase(), role);
+    }
+    rolesCache = { value: byName, fetchedAt: Date.now() };
+    return byName;
+  } catch {
+    rolesCache = { value: rolesCache?.value ?? new Map(), fetchedAt: rolesCache?.fetchedAt ?? 0 };
+    return rolesCache.value;
+  }
+}
+
+/** Agent role (Duelist/Initiator/Controller/Sentinel) from valorant-api, never a local table. */
+export async function getAgentRole(name: string): Promise<string | null> {
+  const key = String(name ?? '').trim().toLowerCase();
+  if (!key) return null;
+  const map = await fetchRoles();
+  return map.get(key) ?? null;
 }
 
 /** Fetch and memoize a map image (displayIcon is the top-down minimap). */

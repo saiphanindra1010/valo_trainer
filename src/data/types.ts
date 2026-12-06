@@ -35,6 +35,8 @@ export interface DeathDetail {
   teammatesInSupportRange?: number;
   /** A teammate was close enough to trade but the killer was not traded. */
   unavengedWithSupport?: boolean;
+  /** True when this death happened after the spike was planted that round. */
+  afterPlant?: boolean;
 }
 
 export type BuyType = 'pistol' | 'eco' | 'force' | 'full' | 'unknown';
@@ -98,10 +100,19 @@ export interface RoundDetail {
   myDamageToPlayers: number | null;
   firstBlood: boolean;
   firstDeath: boolean;
+  /** Any player on the analysed player's team got first blood this round. */
+  teamFirstBlood: boolean;
+  /** Any player on the analysed player's team had the first death this round. */
+  teamFirstDeath: boolean;
   deathTraded: boolean;
   kast: boolean;
   plant: boolean;
   plantSite: string | null;
+  /** Someone planted this round (not necessarily the analysed player). */
+  planted: boolean;
+  roundPlantSite: string | null;
+  /** Spike plant time in round (ms), when the provider exposes it. */
+  plantTimeMs: number | null;
   defuse: boolean;
   clutch: boolean;
   ace: boolean;
@@ -114,6 +125,8 @@ export interface MatchDetail {
   puuid: string;
   team: 'red' | 'blue' | 'unknown';
   agent: string;
+  /** Valorant role (Duelist/Initiator/Controller/Sentinel) from valorant-api, when resolved. */
+  agentRole: string | null;
   rank: string | null;
   rounds: RoundDetail[];
   sideSplit: {
@@ -158,6 +171,8 @@ export interface MatchDetail {
   buyStats: Record<Exclude<BuyType, 'unknown'>, { rounds: number; wins: number }>;
   /** Riot's v4 team list for this match (usually the player's team and the opponent). */
   teamScore: { red: number; blue: number } | null;
+  /** Percentile of the analysed player vs the other 9 lobby players (0-100). */
+  lobby: { kdPercentile: number | null; acsPercentile: number | null };
 }
 
 export interface LiteMatch {
