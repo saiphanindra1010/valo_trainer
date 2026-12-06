@@ -13,12 +13,16 @@ import {
 import { config, assertDiscordConfig, configWarnings } from './config';
 import { handleText, shouldRespondMessage, ReplyContext, ReplyPayload } from './discord/router';
 import { helpEmbed, wakeText } from './discord/formatter';
-import { cacheStats } from './data/henrik';
-import { getAllOkf, getOkf } from './okf/store';
-import { getSnapshot, listSnapshots, saveSnapshot } from './dashboard/store';
+import { cacheStats, fetchRecentMatches, HenrikError } from './data/henrik';
+import { demoFetch, isDemoId } from './data/demo';
+import { summarize, buildAdvanced } from './analytics/lite';
+import { buildCoachPlan } from './analytics/insights';
+import { getAllOkf, getOkf, putOkf } from './okf/store';
+import { okfFromClaim, okfFromCoachPlan, okfFromMatch, okfFromSummary } from './okf/emit';
+import { getSnapshot, listSnapshots, saveSnapshot, DashboardSnapshot } from './dashboard/store';
 import { renderDashboard } from './dashboard/renderer';
 import { renderDashboardHtml, escapeHtml } from './dashboard/html';
-import { winRateLabel } from './dashboard/report';
+import { buildDashboard, winRateLabel } from './dashboard/report';
 
 let discordReady = false;
 let httpServer: http.Server | null = null;
@@ -85,9 +89,52 @@ th{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:#93a4b3;bac
 ${
   snapshots.length
     ? `<table><thead><tr><th>Riot ID</th><th>Record</th><th>WR</th><th>K/D</th><th>Sample</th><th>Generated</th><th>Links</th></tr></thead><tbody>${rows}</tbody></table>`
-    : '<div class="empty">No dashboards yet. Link an account in Discord, then refresh.</div>'
+    : '<div class="empty">No dashboards generated yet this session. Open /dashboard/Name%23TAG and one is generated on demand, or link an account in Discord.</div>'
 }
 </body></html>`;
+}
+
+const dashboardInFlight = new Map<string, Promise<DashboardSnapshot>>();
+
+/**
+ * Generate a dashboard snapshot on demand. The in-memory store is empty after
+ * every restart, so serving only pre-generated snapshots made /dashboard look
+ * "empty" until someone happened to link the account in Discord first.
+ */
+async function generateSnapshot(riotId: string): Promise<DashboardSnapshot> {
+  const key = riotId.trim().toLowerCase();
+  const existing = dashboardInFlight.get(key);
+  if (existing) return existing;
+  const promise = (async (): Promise<DashboardSnapshot> => {
+    const [name, tag] = riotId.split('#');
+    if (!name?.trim() || !tag?.trim()) {
+      throw new HenrikError('not_found', `Expected a Riot ID like Name#TAG, got "${riotId}".`);
+    }
+    const res = isDemoId(name, tag)
+      ? demoFetch('DEMO#1234', 20)
+      : await fetchRecentMatches(name.trim(), tag.trim(), 20, { detailLimit: config.detailMatches });
+    const summary = summarize(res.matches);
+    const advanced = buildAdvanced(res.matches);
+    const plan = buildCoachPlan(summary, advanced);
+    const report = buildDashboard(res, summary, advanced, plan);
+    try {
+      putOkf(res.riotId, [
+        ...res.matches.map((m) => okfFromMatch(m, res)),
+        okfFromSummary(res, summary, advanced),
+        okfFromCoachPlan(res, plan),
+        ...plan.insights.map((i) => okfFromClaim(res, i))
+      ]);
+    } catch (error) {
+      console.warn('[okf] emit failed', error);
+    }
+    return saveSnapshot({ riotId: res.riotId, res, report, advanced, plan });
+  })();
+  dashboardInFlight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    dashboardInFlight.delete(key);
+  }
 }
 
 async function serveDashboard(pathname: string, res: ServerResponse): Promise<void> {
@@ -105,19 +152,31 @@ async function serveDashboard(pathname: string, res: ServerResponse): Promise<vo
     sendHtml(res, 200, indexPage());
     return;
   }
-  const snapshot = getSnapshot(riotId);
+  let snapshot = getSnapshot(riotId);
   if (!snapshot) {
-    sendHtml(
-      res,
-      404,
-      `<!doctype html><html><body style="font-family:system-ui;background:#0b141c;color:#f4f7fb;padding:32px">
-      <h1>No dashboard for ${escapeHtml(riotId)}</h1>
-      <p style="color:#93a4b3">Link the account in Discord first: <code>@Coach Pool my valo id is ${escapeHtml(
+    try {
+      snapshot = await generateSnapshot(riotId);
+    } catch (error) {
+      const rateLimited = error instanceof HenrikError && error.code === 'rate_limit';
+      const message =
+        error instanceof HenrikError
+          ? error.message
+          : 'The data provider could not be reached right now. Try again in a moment.';
+      sendHtml(
+        res,
+        rateLimited ? 429 : error instanceof HenrikError && error.code === 'not_found' ? 404 : 502,
+        `<!doctype html><html><body style="font-family:system-ui;background:#0b141c;color:#f4f7fb;padding:32px">
+      <h1>Could not load ${escapeHtml(riotId)}</h1>
+      <p style="color:#93a4b3">${escapeHtml(message)}</p>
+      <p style="color:#93a4b3">You can also tag the bot in Discord: <code>@Coach Pool my valo id is ${escapeHtml(
         riotId
       )}</code></p>
-      <p><a style="color:#ff4655" href="/">All dashboards</a></p></body></html>`
-    );
-    return;
+      <p><a style="color:#ff4655" href="/">All dashboards</a> · <a style="color:#ff4655" href="/dashboard/${encodeURIComponent(
+        riotId
+      )}">Retry</a></p></body></html>`
+      );
+      return;
+    }
   }
   if (wantsPng) {
     try {
