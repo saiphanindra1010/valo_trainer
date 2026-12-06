@@ -27,6 +27,15 @@ never calculates, estimates, or invents a number.
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/discord-analysis.png" alt="Discord chat: a user tags Coach Pool to analyse DEMO#1234 and the bot replies with a summary embed, a coach embed, and action buttons" width="49%">
+  <img src="docs/screenshots/discord-nextcheck.png" alt="Discord chat: a user asks for the next check and the bot replies with a different-family insight embed about a weak map" width="49%">
+</p>
+
+<p align="center">
+  <sub><b>In Discord:</b> tag the bot to analyse a player (left), then ask for the next check to get secondary insights from different families (right), with clickable buttons on every card. Discord shots are rendered from the bot's real embed output on demo data.</sub>
+</p>
+
+<p align="center">
   <sub>Screenshots from live verification runs (Dec 2026). Numbers move as players play more games; the layout and metrics are the shipped ones.</sub>
 </p>
 
