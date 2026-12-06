@@ -7,8 +7,32 @@ statistics are computed deterministically in TypeScript. The LLM (when a
 Gemini key is configured) rewrites precomputed facts into natural chat; it
 never calculates, estimates, or invents a number.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/dashboard-wick.png" alt="Coach Pool performance report for Wick#aim showing K/D, ACS, ADR, map win rates, round shape, and the primary coaching focus" width="880">
+</p>
+
+<p align="center">
+  <sub><b>Performance report</b> for a real verified sample (Wick#aim, 20 standard games): exact stat cards, per-map win rates, and one evidence-ranked focus.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/deathzones-abyss.png" alt="Abyss death zones heatmap: death markers on the official minimap with callout counts, deaths-by-area ranking, and killed-by weapon breakdown" width="49%">
+  <img src="docs/screenshots/dashboard-saber.png" alt="Coach Pool performance report for Saber#Gold showing a different primary focus and different secondary checks" width="49%">
+</p>
+
+<p align="center">
+  <sub><b>Death zones</b> on the official minimap (left) and a second player's report (right). Note the secondary checks differ per player: economy and reset discipline instead of the same trade advice repeated.</sub>
+</p>
+
+<p align="center">
+  <sub>Screenshots from live verification runs (Dec 2026). Numbers move as players play more games; the layout and metrics are the shipped ones.</sub>
+</p>
+
 ## Table of contents
 
+- [Screenshots](#screenshots)
 - [Behaviour contract](#behaviour-contract)
 - [Architecture](#architecture)
 - [Data pipeline](#data-pipeline)
@@ -375,6 +399,8 @@ test/
   discord.test.js        tag gating, ID parsing, link refresh tests
   fixtures/              captured v4 provider responses for regression tests
   helpers.js             fixture loaders and synthetic match builders
+docs/
+  screenshots/           README screenshots (regenerate with npm run render)
 ```
 
 Generated artifacts (`renders/`, `dashboard-*.html`, `heatmap-*.png`) are
