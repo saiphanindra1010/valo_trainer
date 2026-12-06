@@ -1,6 +1,9 @@
 import { FetchResult } from '../data/types';
 import { AdvancedStats, CoachPlan } from '../analytics/types';
 import { DashboardReport } from './report';
+import { loadPersisted, savePersisted } from '../persist';
+import { config } from '../config';
+import { newShareToken } from '../util';
 
 export interface DashboardSnapshot {
   key: string;
@@ -11,6 +14,8 @@ export interface DashboardSnapshot {
   plan: CoachPlan;
   html?: string;
   png?: Buffer;
+  /** Unguessable share token used when DASHBOARD_TOKENS=1. */
+  shareToken?: string;
   createdAt: number;
 }
 
@@ -33,14 +38,56 @@ function prune(): void {
 }
 
 export function saveSnapshot(snapshot: Omit<DashboardSnapshot, 'key' | 'createdAt'>): DashboardSnapshot {
+  const existing = snapshots.get(keyFor(snapshot.riotId));
   const saved: DashboardSnapshot = {
     ...snapshot,
+    shareToken: snapshot.shareToken ?? existing?.shareToken ?? newShareToken(),
     key: keyFor(snapshot.riotId),
     createdAt: Date.now()
   };
   snapshots.set(saved.key, saved);
   prune();
+  persistSnapshotsNow();
   return saved;
+}
+
+function persistSnapshotsNow(): void {
+  if (!config.dataFile) return;
+  const data = loadPersisted();
+  data.snapshots = [...snapshots.values()].map((s) => ({
+    riotId: s.riotId,
+    shareToken: s.shareToken,
+    createdAt: s.createdAt,
+    res: s.res,
+    report: s.report,
+    advanced: s.advanced,
+    plan: s.plan
+  }));
+  savePersisted(data);
+}
+
+/** Load persisted snapshots (DATA_FILE opt-in). Returns how many were restored. */
+export function hydrateSnapshotsFromDisk(): number {
+  if (!config.dataFile) return 0;
+  const { snapshots: stored } = loadPersisted();
+  let restored = 0;
+  for (const item of stored) {
+    const s = item as Partial<DashboardSnapshot>;
+    if (!s.riotId || !s.res || !s.report || !s.plan) continue;
+    snapshots.set(keyFor(s.riotId), {
+      key: keyFor(s.riotId),
+      riotId: s.riotId,
+      res: s.res,
+      report: s.report,
+      advanced: s.advanced ?? null,
+      plan: s.plan,
+      shareToken: s.shareToken ?? newShareToken(),
+      createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now()
+    });
+    restored += 1;
+  }
+  prune();
+  return restored;
 }
 
 export function getSnapshot(riotId: string): DashboardSnapshot | undefined {

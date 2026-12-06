@@ -145,6 +145,9 @@ export interface AdvancedStats {
   role: string | null;
   /** Form trend: K/D in the newest half vs older half of detailed matches. */
   trend: { newerKd: number | null; olderKd: number | null; delta: number | null };
+  /** Detailed matches where the player queued in a party of 2+. */
+  premadeGames: number;
+  premadePct: number | null;
 }
 
 export type InsightCategory =

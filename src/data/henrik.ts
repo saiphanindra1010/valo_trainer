@@ -1,4 +1,6 @@
+import * as fs from 'fs';
 import { config } from '../config';
+import { detailCacheDir } from '../persist';
 import {
   BuyType,
   DeathDetail,
@@ -1337,6 +1339,10 @@ export function parseV4Match(
       return r > 0 ? Number(st.score ?? 0) / r : Number(st.score ?? 0);
     })
   };
+  const myPartyId = me?.party_id ? String(me.party_id) : '';
+  const partySize = myPartyId
+    ? players.filter((p) => String(p?.party_id ?? '') === myPartyId).length || 1
+    : 1;
 
   return {
     matchId: String(data.metadata?.match_id ?? stored.id),
@@ -1385,18 +1391,41 @@ export function parseV4Match(
     },
     buyStats,
     teamScore,
-    lobby
+    lobby,
+    partySize
   };
 }
 async function fetchMatchDetail(matchId: string, affinity: string): Promise<any> {
   const key = matchId.toLowerCase();
   const hit = detailCache.get(key);
   if (hit && Date.now() - hit.fetchedAt < DETAIL_TTL_MS) return hit.value;
+  // Opt-in disk cache (DATA_FILE): survives restarts so a redeploy does not
+  // re-burn the provider rate budget refetching the same 20 matches.
+  const dir = detailCacheDir();
+  const file = dir ? `${dir}/${key}.json` : null;
+  if (file) {
+    try {
+      const stat = await fs.promises.stat(file);
+      if (Date.now() - stat.mtimeMs < DETAIL_TTL_MS) {
+        const value = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+        detailCache.set(key, { value, fetchedAt: stat.mtimeMs });
+        return value;
+      }
+    } catch {
+      // cache miss is fine
+    }
+  }
   const json = await getJson(`${BASE}/valorant/v4/match/${encodeURIComponent(affinity)}/${encodeURIComponent(matchId)}`);
   detailCache.set(key, { value: json, fetchedAt: Date.now() });
   if (detailCache.size > 600) {
     const oldest = [...detailCache.entries()].sort((a, b) => a[1].fetchedAt - b[1].fetchedAt)[0];
     if (oldest) detailCache.delete(oldest[0]);
+  }
+  if (file) {
+    fs.promises
+      .mkdir(dir!, { recursive: true })
+      .then(() => fs.promises.writeFile(file, JSON.stringify(json)))
+      .catch(() => undefined);
   }
   return json;
 }

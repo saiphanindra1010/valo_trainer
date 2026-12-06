@@ -454,7 +454,8 @@ function buildDemoDetail(
     lobby: {
       kdPercentile: Math.max(5, Math.min(95, Math.round((deathsTotal > 0 ? killsTotal / deathsTotal : 1) * 45))),
       acsPercentile: Math.max(5, Math.min(95, Math.round((deathsTotal > 0 ? killsTotal / deathsTotal : 1) * 40 + 10)))
-    }
+    },
+    partySize: 1 + (roundsWon % 2)
   };
 }
 

@@ -173,6 +173,8 @@ export interface MatchDetail {
   teamScore: { red: number; blue: number } | null;
   /** Percentile of the analysed player vs the other 9 lobby players (0-100). */
   lobby: { kdPercentile: number | null; acsPercentile: number | null };
+  /** How many lobby players shared the analysed player's party_id (1 = solo queue). */
+  partySize: number;
 }
 
 export interface LiteMatch {

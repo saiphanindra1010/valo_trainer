@@ -182,6 +182,12 @@ export function buildDashboard(
   if (summary.games < 10) {
     notes.push(`Small sample: ${summary.games} standard game${summary.games === 1 ? '' : 's'}. Treat map and agent splits as provisional.`);
   }
+  const sampleMonths = [...new Set(res.matches.map((m) => (m.startedAt ?? '').slice(0, 7)).filter(Boolean))].sort();
+  if (sampleMonths.length > 1) {
+    notes.push(
+      `Sample spans ${sampleMonths.length} months (${sampleMonths.join(', ')}). Map pools, agents, and metas may differ across patches in that window.`
+    );
+  }
   if (res.note) notes.push(res.note);
 
   return {

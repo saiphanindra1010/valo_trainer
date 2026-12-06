@@ -225,7 +225,9 @@ function emptyAdvanced(): AdvancedStats {
     weaponClasses: { rifle: 0, operator: 0, pistol: 0, ability: 0, other: 0 },
     deathExamples: [],
     role: null,
-    trend: { newerKd: null, olderKd: null, delta: null }
+    trend: { newerKd: null, olderKd: null, delta: null },
+    premadeGames: 0,
+    premadePct: null
   };
 }
 
@@ -325,6 +327,7 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
       mateAgg.set(mate.puuid, agg);
     }
     out.plants += d.plants;
+    if (d.partySize > 1) out.premadeGames += 1;
     out.defuses += d.defuses;
     out.clutches += d.clutches;
     out.aces += d.aces;
@@ -482,6 +485,7 @@ export function buildAdvanced(matches: LiteMatch[]): AdvancedStats | null {
   );
 
   out.castsPerRound = out.detailRounds ? Number((out.abilityCasts / out.detailRounds).toFixed(2)) : null;
+  out.premadePct = out.detailGames ? Math.round((out.premadeGames / out.detailGames) * 100) : null;
   out.damagePerKill = detailKills > 0 ? Math.round(damageDealt / detailKills) : null;
   out.damageRatio = damageReceived > 0 ? Number((damageDealt / damageReceived).toFixed(2)) : null;
   out.resetDeathPct = playerEnemyDeaths ? Math.round((out.resetDeaths / playerEnemyDeaths) * 100) : null;

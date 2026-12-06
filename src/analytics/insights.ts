@@ -125,7 +125,14 @@ export function buildInsights(summary: PlayerSummary, advanced: AdvancedStats | 
             nearbyLine,
             `Team openings: ${a.team.openingFirstBloods}-${a.team.openingFirstDeaths} (${wrText(
               a.team.openingWinRate
-            )})`
+            )})`,
+            ...(a.premadeGames >= Math.max(1, Math.floor(a.detailGames / 2))
+              ? [
+                  `Premade context: you queued with at least one other player in ${a.premadeGames} of ${a.detailGames} detailed games (${pctText(
+                    a.premadePct
+                  )}), so part of this pattern is shared queue behaviour, not solo spacing`
+                ]
+              : [])
           ],
           inference:
             'The team is often close enough to trade but does not convert it. That points to spacing, comms and swing timing as a group problem, not a single player rushing.',

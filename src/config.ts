@@ -32,7 +32,21 @@ export const config = {
   /** World units: roughly one swing/trade distance on a Valorant map. */
   supportRadius: int('SUPPORT_RADIUS', 1500, 250, 10000),
   /** Milliseconds after a death in which a kill counts as the trade. */
-  tradeWindowMs: int('TRADE_WINDOW_MS', 5000, 500, 20000)
+  tradeWindowMs: int('TRADE_WINDOW_MS', 5000, 500, 20000),
+  /** Opt-in persistence file (JSON). Empty disables persistence entirely. */
+  dataFile: optional('DATA_FILE'),
+  /** When set, /dashboard pages require the per-snapshot share token. */
+  dashboardTokens: optional('DASHBOARD_TOKENS').toLowerCase() === '1' || optional('DASHBOARD_TOKENS').toLowerCase() === 'true',
+  /** Comma-separated guild IDs allowed to use the bot. Empty means all guilds. */
+  allowedGuildIds: optional('ALLOWED_GUILD_IDS')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+  /** Max data pulls per guild per rolling hour. 0 disables the budget. */
+  guildPullLimitPerHour: int('GUILD_PULL_LIMIT_PER_HOUR', 60, 0, 10000),
+  /** Optional channel that receives owner error notifications. */
+  logChannelId: optional('LOG_CHANNEL_ID'),
+  logFormatJson: optional('LOG_FORMAT').toLowerCase() === 'json'
 };
 
 export function assertDiscordConfig(): void {

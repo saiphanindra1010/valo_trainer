@@ -1,5 +1,6 @@
 import http, { IncomingMessage, ServerResponse } from 'http';
 import {
+  ActionRowBuilder,
   ActivityType,
   AttachmentBuilder,
   Client,
@@ -7,19 +8,34 @@ import {
   GatewayIntentBits,
   Interaction,
   Message,
+  ModalBuilder,
   Partials,
-  SlashCommandBuilder
+  SlashCommandBuilder,
+  TextInputBuilder,
+  TextInputStyle
 } from 'discord.js';
 import { config, assertDiscordConfig, configWarnings } from './config';
-import { handleText, shouldRespondMessage, ReplyContext, ReplyPayload } from './discord/router';
-import { helpEmbed, wakeText } from './discord/formatter';
+import {
+  handleText,
+  shouldRespondMessage,
+  ReplyContext,
+  ReplyPayload,
+  hydrateLinksFromDisk,
+  clearUserState,
+  linkedUsersForDigest,
+  markDigestSent,
+  digestTextFor
+} from './discord/router';
+import { helpEmbed, wakeText, welcomeEmbed, glossaryEmbed } from './discord/formatter';
+import { buildInviteUrl, missingPermissions, tokenMatches } from './util';
+import { log } from './logger';
 import { cacheStats, fetchRecentMatches, HenrikError } from './data/henrik';
 import { demoFetch, isDemoId } from './data/demo';
 import { summarize, buildAdvanced } from './analytics/lite';
 import { buildCoachPlan } from './analytics/insights';
 import { getAllOkf, getOkf, putOkf } from './okf/store';
 import { okfFromClaim, okfFromCoachPlan, okfFromMatch, okfFromSummary } from './okf/emit';
-import { getSnapshot, listSnapshots, saveSnapshot, DashboardSnapshot } from './dashboard/store';
+import { getSnapshot, listSnapshots, saveSnapshot, hydrateSnapshotsFromDisk, DashboardSnapshot } from './dashboard/store';
 import { renderDashboard } from './dashboard/renderer';
 import { renderDashboardHtml, escapeHtml } from './dashboard/html';
 import { buildDashboard, winRateLabel } from './dashboard/report';
@@ -61,17 +77,18 @@ function sendText(res: ServerResponse, status: number, text: string): void {
 function indexPage(): string {
   const snapshots = listSnapshots();
   const rows = snapshots
-    .map(
-      (s) => `<tr>
-        <td><a href="/dashboard/${encodeURIComponent(s.riotId)}">${escapeHtml(s.riotId)}</a></td>
+    .map((s) => {
+      const tokenQuery = config.dashboardTokens && s.shareToken ? `?k=${encodeURIComponent(s.shareToken)}` : '';
+      return `<tr>
+        <td><a href="/dashboard/${encodeURIComponent(s.riotId)}${tokenQuery}">${escapeHtml(s.riotId)}</a></td>
         <td>${s.report.summary.wins}W-${s.report.summary.losses}L${s.report.summary.draws ? `-${s.report.summary.draws}D` : ''}</td>
         <td>${escapeHtml(winRateLabel(s.report.summary))}</td>
         <td>${s.report.summary.kd}</td>
         <td>${s.report.advanced ? `${s.report.advanced.detailGames} detailed` : 'summary'}</td>
         <td>${escapeHtml(new Date(s.createdAt).toISOString().slice(0, 19).replace('T', ' '))}</td>
-        <td><a href="/dashboard/${encodeURIComponent(s.riotId)}.png">PNG</a> · <a href="/okf/${encodeURIComponent(s.riotId)}">OKF</a></td>
-      </tr>`
-    )
+        <td><a href="/dashboard/${encodeURIComponent(s.riotId)}.png${tokenQuery}">PNG</a> · <a href="/okf/${encodeURIComponent(s.riotId)}">OKF</a></td>
+      </tr>`;
+    })
     .join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Coach Pool</title><style>
@@ -137,7 +154,7 @@ async function generateSnapshot(riotId: string): Promise<DashboardSnapshot> {
   }
 }
 
-async function serveDashboard(pathname: string, res: ServerResponse): Promise<void> {
+async function serveDashboard(pathname: string, res: ServerResponse, shareToken?: string | null): Promise<void> {
   let raw = pathname.replace(/^\/dashboard\/?/, '');
   const wantsPng = raw.toLowerCase().endsWith('.png');
   if (wantsPng) raw = raw.slice(0, -4);
@@ -177,6 +194,17 @@ async function serveDashboard(pathname: string, res: ServerResponse): Promise<vo
       );
       return;
     }
+  }
+  if (config.dashboardTokens && snapshot.shareToken && !tokenMatches(snapshot.shareToken, shareToken)) {
+    sendHtml(
+      res,
+      403,
+      `<!doctype html><html><body style="font-family:system-ui;background:#0b141c;color:#f4f7fb;padding:32px">
+      <h1>Private dashboard</h1>
+      <p style="color:#93a4b3">This dashboard needs its private link token. Open it via the link the bot sent you, or regenerate it in Discord.</p>
+      <p><a style="color:#ff4655" href="/">All dashboards</a></p></body></html>`
+    );
+    return;
   }
   if (wantsPng) {
     try {
@@ -276,7 +304,7 @@ function startHealthServer(): void {
         return;
       }
       if (url.pathname === '/dashboard' || url.pathname.startsWith('/dashboard/')) {
-        await serveDashboard(url.pathname, res);
+        await serveDashboard(url.pathname, res, url.searchParams.get('k'));
         return;
       }
       if (url.pathname === '/') {
@@ -311,6 +339,7 @@ function toDiscordPayload(payload: ReplyPayload | string): any {
     content: payload.content,
     embeds: payload.embeds,
     files: payload.files?.map((f) => new AttachmentBuilder(f.attachment, { name: f.name })),
+    components: payload.components,
     allowedMentions: { parse: [] }
   };
 }
@@ -318,6 +347,7 @@ function toDiscordPayload(payload: ReplyPayload | string): any {
 function messageContext(msg: Message): ReplyContext {
   let placeholder: Message | null = null;
   return {
+    guildId: msg.guildId ?? null,
     edit: async (payload) => {
       const discordPayload = toDiscordPayload(payload);
       if (placeholder) {
@@ -335,6 +365,7 @@ function messageContext(msg: Message): ReplyContext {
 
 function interactionContext(interaction: Interaction): ReplyContext {
   return {
+    guildId: interaction.guildId ?? null,
     edit: async (payload) => {
       if (!interaction.isRepliable()) throw new Error('Interaction is not repliable.');
       await interaction.editReply(toDiscordPayload(payload));
@@ -374,7 +405,17 @@ function slashCommands(): any[] {
       .setName('heatmap')
       .setDescription('Render death maps from the loaded sample')
       .addStringOption((o) => o.setName('map').setDescription('Optional map name, for example Lotus')),
-    new SlashCommandBuilder().setName('wake').setDescription('Wake the bot after idle sleep')
+    new SlashCommandBuilder().setName('wake').setDescription('Wake the bot after idle sleep'),
+    new SlashCommandBuilder()
+      .setName('invite')
+      .setDescription('Get the invite link for Coach Pool (minimum permissions)'),
+    new SlashCommandBuilder()
+      .setName('setup')
+      .setDescription('Check bot configuration and channel permissions'),
+    new SlashCommandBuilder().setName('glossary').setDescription('What the stats in your cards mean'),
+    new SlashCommandBuilder()
+      .setName('unlink')
+      .setDescription('Forget your linked account and loaded sample on this bot')
   ].map((command) => command.toJSON());
 }
 
@@ -392,6 +433,66 @@ async function registerSlashCommands(client: Client): Promise<void> {
   }
 }
 
+async function notifyLogChannel(client: Client, text: string): Promise<void> {
+  if (!config.logChannelId) return;
+  try {
+    const channel = await client.channels.fetch(config.logChannelId).catch(() => null);
+    if (channel && 'send' in channel) await channel.send({ content: text.slice(0, 1500), allowedMentions: { parse: [] } });
+  } catch {
+    // logging must never crash the bot
+  }
+}
+
+function setupReport(client: Client, guildId: string | null): string {
+  const lines: string[] = ['Coach Pool setup check'];
+  lines.push(`discord token: ${config.discordToken ? 'set' : 'MISSING'}`);
+  lines.push(`client id: ${config.discordClientId ? 'set' : 'MISSING (invite links need it)'}`);
+  lines.push(`henrik api key: ${config.henrikApiKey ? 'set (26 req/min cap)' : 'not set (24 req/min cap, smaller detail sample)'}`);
+  lines.push(`gemini key: ${config.geminiApiKey ? 'set' : 'not set (deterministic cards only)'}`);
+  lines.push(`persistence DATA_FILE: ${config.dataFile ? 'on' : 'off (in-memory only)'}`);
+  lines.push(`dashboard tokens: ${config.dashboardTokens ? 'on' : 'off (public links)'}`);
+  lines.push(`guild allowlist: ${config.allowedGuildIds.length ? `${config.allowedGuildIds.length} guild(s)` : 'all guilds'}`);
+  lines.push(`snapshots this session: ${listSnapshots().length}`);
+  const botId = client.user?.id;
+  const checkChannel = (label: string, channel: any) => {
+    if (!channel) {
+      lines.push(`${label}: NOT FOUND or not visible to the bot`);
+      return;
+    }
+    if (!botId || typeof channel.permissionsFor !== 'function') {
+      lines.push(`${label}: found (${channel.name ?? 'unknown channel'})`);
+      return;
+    }
+    const perms = channel.permissionsFor(botId);
+    if (!perms) {
+      lines.push(`${label}: found (${channel.name ?? 'unknown channel'}), permissions unavailable`);
+      return;
+    }
+    const missing = missingPermissions(BigInt(perms.bitfield.toString()));
+    lines.push(
+      missing.length
+        ? `${label}: found (${channel.name}), MISSING permissions: ${missing.join(', ')}`
+        : `${label}: found (${channel.name}), all required permissions present`
+    );
+  };
+  if (config.analysisChannelId) {
+    checkChannel('analysis channel', client.channels.cache.get(config.analysisChannelId) ?? null);
+  } else {
+    lines.push('analysis channel: not configured (bot replies in-channel instead)');
+  }
+  if (guildId) {
+    const guild = client.guilds.cache.get(guildId);
+    if (guild && !config.analysisChannelId) {
+      const me = guild.members.me;
+      const ch = guild.channels.cache.find(
+        (c: any) => c?.isTextBased?.() && me && c.permissionsFor(me)?.has?.('ViewChannel')
+      );
+      checkChannel('this server sample channel', ch ?? null);
+    }
+  }
+  return lines.join('\n');
+}
+
 function attachHandlers(client: Client): void {
   client.once(Events.ClientReady, async (ready) => {
     discordReady = true;
@@ -406,11 +507,66 @@ function attachHandlers(client: Client): void {
       console.log(
         `[config] analysis channel ${config.analysisChannelId}: ${channel ? `found (${(channel as any).name})` : 'NOT VISIBLE'}`
       );
+      if (channel && typeof (channel as any).permissionsFor === 'function') {
+        const perms = (channel as any).permissionsFor(ready.user.id);
+        if (perms) {
+          const missing = missingPermissions(BigInt(perms.bitfield.toString()));
+          if (missing.length) {
+            console.warn(`[config] analysis channel missing permissions: ${missing.join(', ')}`);
+          }
+        }
+      }
     }
     await registerSlashCommands(ready);
   });
 
   client.on(Events.Error, (error) => console.error('[discord] error', error));
+
+  client.on(Events.GuildCreate, async (guild) => {
+    try {
+      log('info', 'joined guild', { guild: guild.name, id: guild.id });
+      try {
+        await client.application!.commands.set(slashCommands(), guild.id);
+      } catch {
+        // global commands still apply; guild registration is a nice-to-have
+      }
+      const me = guild.members.me;
+      const channel =
+        (guild.systemChannel && me && guild.systemChannel.permissionsFor(me)?.has('SendMessages')
+          ? guild.systemChannel
+          : null) ??
+        guild.channels.cache.find(
+          (c: any) =>
+            c?.isTextBased?.() &&
+            me &&
+            c.permissionsFor(me)?.has?.('ViewChannel') &&
+            c.permissionsFor(me)?.has?.('SendMessages') &&
+            c.permissionsFor(me)?.has?.('EmbedLinks')
+        );
+      if (channel && 'send' in channel) {
+        const invite = config.discordClientId ? buildInviteUrl(config.discordClientId, guild.id) : null;
+        await channel.send({ embeds: [welcomeEmbed(invite)], allowedMentions: { parse: [] } }).catch(() => undefined);
+      }
+    } catch (error) {
+      console.warn('[guild] welcome failed', error);
+    }
+  });
+
+  const digestTimer = setInterval(async () => {
+    try {
+      for (const due of linkedUsersForDigest()) {
+        const text = digestTextFor(due.userId);
+        if (!text) continue;
+        const user = await client.users.fetch(due.userId).catch(() => null);
+        if (!user) continue;
+        await user.send({ content: text.slice(0, 1900), allowedMentions: { parse: [] } }).catch(() => undefined);
+        markDigestSent(due.userId);
+      }
+    } catch (error) {
+      console.warn('[digest] sweep failed', error);
+    }
+  }, 60 * 60 * 1000);
+  digestTimer.unref?.();
 
   const seen = new Set<string>();
   const startedAt = Date.now();
@@ -432,6 +588,7 @@ function attachHandlers(client: Client): void {
       await handleText(msg.author.id, msg.content, messageContext(msg), client);
     } catch (error) {
       console.error('[message] error', error);
+      void notifyLogChannel(client, `message handler error: ${String((error as any)?.message ?? error).slice(0, 300)}`);
       try {
         await msg.reply({ content: 'Something broke on my side. Try again.', allowedMentions: { parse: [] } });
       } catch {}
@@ -441,6 +598,65 @@ function attachHandlers(client: Client): void {
   });
 
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.isButton()) {
+      try {
+        const userId = interaction.user.id;
+        if (interaction.customId === 'cp:link') {
+          const modal = new ModalBuilder().setCustomId('cp:link-modal').setTitle('Link your Valorant account');
+          const input = new TextInputBuilder()
+            .setCustomId('riot_id')
+            .setLabel('Riot ID')
+            .setPlaceholder('Wick#aim or DEMO#1234')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true);
+          modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input));
+          await interaction.showModal(modal);
+          return;
+        }
+        if (interaction.customId === 'cp:demo') {
+          await interaction.deferReply({ ephemeral: true });
+          const ctx = interactionContext(interaction);
+          await handleText(userId, 'analyse DEMO#1234 last 20', ctx, client);
+          return;
+        }
+        const contentByButton: Record<string, string> = {
+          'cp:heatmap': 'show heatmap',
+          'cp:dashboard': 'dashboard',
+          'cp:why': 'why?',
+          'cp:next': 'next check',
+          'cp:matches': 'last 10 matches'
+        };
+        const content = contentByButton[interaction.customId];
+        if (content) {
+          await interaction.deferReply({ ephemeral: true });
+          const ctx = interactionContext(interaction);
+          await handleText(userId, content, ctx, client);
+          return;
+        }
+      } catch (error) {
+        console.error('[button] error', error);
+        try {
+          if (interaction.deferred || interaction.replied) await interaction.editReply('Something broke. Try again.');
+          else await interaction.reply({ content: 'Something broke. Try again.', ephemeral: true });
+        } catch {}
+      }
+      return;
+    }
+    if (interaction.isModalSubmit() && interaction.customId === 'cp:link-modal') {
+      try {
+        await interaction.deferReply({ ephemeral: true });
+        const value = interaction.fields.getTextInputValue('riot_id').trim();
+        const ctx = interactionContext(interaction);
+        await handleText(interaction.user.id, `my valo id is ${value}`, ctx, client);
+      } catch (error) {
+        console.error('[modal] error', error);
+        try {
+          if (interaction.deferred || interaction.replied) await interaction.editReply('Something broke. Try again.');
+          else await interaction.reply({ content: 'Something broke. Try again.', ephemeral: true });
+        } catch {}
+      }
+      return;
+    }
     if (!interaction.isChatInputCommand()) return;
     try {
       await interaction.deferReply();
@@ -481,6 +697,31 @@ function attachHandlers(client: Client): void {
       if (interaction.commandName === 'heatmap') {
         const map = interaction.options.getString('map');
         await handleText(userId, map ? `show heatmap ${map}` : 'show heatmap', ctx, client);
+        return;
+      }
+      if (interaction.commandName === 'invite') {
+        const clientId = config.discordClientId || client.user?.id || '';
+        if (!clientId) {
+          await ctx.edit('invite link needs DISCORD_CLIENT_ID set on the bot host first.');
+          return;
+        }
+        const url = buildInviteUrl(clientId, interaction.guildId ?? undefined);
+        await ctx.edit(
+          `invite Coach Pool (minimum permissions, no Administrator):\n${url}\n\npick the server, approve the permissions, then tag me there with your Riot ID.`
+        );
+        return;
+      }
+      if (interaction.commandName === 'setup') {
+        await ctx.edit(`\`\`\`\n${setupReport(client, interaction.guildId ?? null)}\n\`\`\``);
+        return;
+      }
+      if (interaction.commandName === 'glossary') {
+        await ctx.edit({ embeds: [glossaryEmbed()] });
+        return;
+      }
+      if (interaction.commandName === 'unlink') {
+        clearUserState(userId);
+        await ctx.edit('done, forgotten. your link and sample are cleared on this bot. use /link anytime to start over.');
         return;
       }
       await ctx.edit('Unknown command.');
@@ -534,7 +775,7 @@ async function loginClient(): Promise<Client> {
 }
 
 async function shutdown(signal: string): Promise<void> {
-  console.log(`[shutdown] ${signal} received`);
+  log('info', 'shutdown received', { signal });
   discordReady = false;
   if (discordClient) {
     try {
@@ -555,6 +796,11 @@ async function shutdown(signal: string): Promise<void> {
 async function main(): Promise<void> {
   assertDiscordConfig();
   for (const warning of configWarnings()) console.warn(`[config] ${warning}`);
+  if (config.dataFile) {
+    const snaps = hydrateSnapshotsFromDisk();
+    const links = hydrateLinksFromDisk();
+    log('info', 'persistence hydrated', { file: config.dataFile, snapshots: snaps, links });
+  }
   startHealthServer();
   const client = await loginClient();
   discordClient = client;

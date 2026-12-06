@@ -10,7 +10,20 @@ import { buildDashboard, DashboardReport, scoreFromTeam } from '../dashboard/rep
 import { renderDashboard } from '../dashboard/renderer';
 import { saveSnapshot } from '../dashboard/store';
 import { renderDeathsByMap, renderMatchHeatmap } from '../map/renderer';
-import { helpEmbed, summaryEmbed, coachEmbed, wakeText, notLinkedHint, recordLine, winRateLine } from './formatter';
+import {
+  helpEmbed,
+  summaryEmbed,
+  coachEmbed,
+  coachButtonsRow,
+  linkButtonRow,
+  glossaryEmbed,
+  compareEmbed,
+  wakeText,
+  notLinkedHint,
+  recordLine,
+  winRateLine
+} from './formatter';
+import { loadPersisted, savePersisted } from '../persist';
 import { generateNlpReply } from '../ai/gemini';
 import { okfFromClaim, okfFromCoachPlan, okfFromMatch, okfFromSummary } from '../okf/emit';
 import { putOkf } from '../okf/store';
@@ -24,6 +37,8 @@ export interface ReplyPayload {
   content?: string;
   embeds?: EmbedBuilder[];
   files?: ReplyFile[];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  components?: any[];
 }
 
 export interface ReplyContext {
@@ -31,9 +46,20 @@ export interface ReplyContext {
   edit(payload: ReplyPayload | string): Promise<void>;
   /** Send an additional message. */
   send(payload: ReplyPayload | string): Promise<void>;
+  /** Guild the message came from (null in DMs). Used for budgets/allowlist. */
+  guildId?: string | null;
 }
 
 type ChatTurn = { role: 'user' | 'assistant'; text: string };
+
+export interface UserSettings {
+  /** Default match count for pulls when the user does not specify one. */
+  count?: number;
+  aiEnabled: boolean;
+  /** Opt-in weekly digest DM. Off by default to respect the no-spam rule. */
+  digest: boolean;
+  lastDigestAt?: number;
+}
 
 interface UserState {
   riotId?: string;
@@ -44,6 +70,7 @@ interface UserState {
   plan?: CoachPlan;
   report?: DashboardReport;
   history: ChatTurn[];
+  settings: UserSettings;
 }
 
 const DATA_TTL_MS = 60 * 60 * 1000;
@@ -57,11 +84,92 @@ const cooldowns = new Map<string, number>();
 function stateFor(userId: string): UserState {
   let state = users.get(userId);
   if (!state) {
-    state = { history: [] };
+    state = { history: [], settings: { aiEnabled: true, digest: false } };
     users.set(userId, state);
   }
   if (!state.history) state.history = [];
+  if (!state.settings) state.settings = { aiEnabled: true, digest: false };
   return state;
+}
+
+function collectLinks(): Record<string, string> {
+  const links: Record<string, string> = {};
+  for (const [userId, state] of users) {
+    if (state.riotId) links[userId] = state.riotId;
+  }
+  return links;
+}
+
+function persistLinksNow(): void {
+  if (!config.dataFile) return;
+  const data = loadPersisted();
+  data.links = collectLinks();
+  savePersisted(data);
+}
+
+/** Restore linked accounts from DATA_FILE (opt-in). Returns count restored. */
+export function hydrateLinksFromDisk(): number {
+  if (!config.dataFile) return 0;
+  const { links } = loadPersisted();
+  let restored = 0;
+  for (const [userId, riotId] of Object.entries(links)) {
+    if (typeof riotId !== 'string' || !riotId.includes('#')) continue;
+    stateFor(userId).riotId = riotId;
+    restored += 1;
+  }
+  return restored;
+}
+
+/** Forget everything about a user: link, sample, history, settings. */
+export function clearUserState(userId: string): void {
+  users.delete(userId);
+  persistLinksNow();
+}
+
+export function linkedUsersForDigest(now: number = Date.now()): Array<{ userId: string; riotId: string }> {
+  const due: Array<{ userId: string; riotId: string }> = [];
+  for (const [userId, state] of users) {
+    if (!state.riotId || !state.settings.digest) continue;
+    if (state.settings.lastDigestAt && now - state.settings.lastDigestAt < 7 * 24 * 60 * 60 * 1000) continue;
+    due.push({ userId, riotId: state.riotId });
+  }
+  return due;
+}
+
+export function markDigestSent(userId: string): void {
+  const state = stateFor(userId);
+  state.settings.lastDigestAt = Date.now();
+}
+
+export function digestTextFor(userId: string): string | null {
+  const state = users.get(userId);
+  if (!state?.res || !state.summary) return null;
+  const a = state.advanced;
+  return [
+    `weekly check-in for ${state.res.riotId} (sample already loaded, tag me to refresh)`,
+    `${recordLine(state.summary)}, ${winRateLine(state.summary)}, K/D ${state.summary.kd}`,
+    a ? `team trades ${a.team.tradedPct ?? 'n/a'}%, supported ${a.team.supportedDeathTradePct ?? 'n/a'}%, KAST ${a.kastPct ?? 'n/a'}%` : '',
+    state.plan?.primary ? `current focus: ${state.plan.primary.title}. ${state.plan.primary.drill}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+const guildPullLog = new Map<string, number[]>();
+
+export function guildBudgetAllows(guildId: string | null | undefined, now: number = Date.now()): boolean {
+  if (!guildId || config.guildPullLimitPerHour <= 0) return true;
+  const windowStart = now - 60 * 60 * 1000;
+  const recent = (guildPullLog.get(guildId) ?? []).filter((t) => t > windowStart);
+  guildPullLog.set(guildId, recent);
+  return recent.length < config.guildPullLimitPerHour;
+}
+
+export function recordGuildPull(guildId: string | null | undefined, now: number = Date.now()): void {
+  if (!guildId) return;
+  const list = guildPullLog.get(guildId) ?? [];
+  list.push(now);
+  guildPullLog.set(guildId, list);
 }
 
 function pushHistory(state: UserState, role: 'user' | 'assistant', text: string): void {
@@ -74,6 +182,10 @@ export function shouldRespondMessage(msg: any, client: Client): boolean {
   const botId = client.user?.id;
   if (!botId) return false;
   if (msg.channel?.isDMBased?.()) return true;
+  // Optional guild allowlist for public installs. DMs always pass.
+  if (config.allowedGuildIds.length > 0 && msg.guildId && !config.allowedGuildIds.includes(String(msg.guildId))) {
+    return false;
+  }
   if (msg.mentions?.users?.has?.(botId)) return true;
   if (msg.mentions?.repliedUser?.id === botId) return true;
   // A configured analysis channel is a destination, not an invitation. Random
@@ -95,15 +207,10 @@ interface ParsedId {
 }
 
 const ID_PREFIX =
-  /^(?:my\s+(?:valo|valorant|riot)\s*id\s*(?:is)?|analyse|analyze|review|link|stats|profile|check|what about|player|riot\s*id|for|of|is|last|\d+|matches?|games?|its|it's|it|try|please|just|here(?:'s)?|this(?:\s+is)?|also|the|user(?:\s+id)?|account)\s+/i;
+  /^(?:my\s+(?:valo|valorant|riot)\s*id\s*(?:is)?|analyse|analyze|review|compare|vs\.?|versus|against|link|stats|profile|check|what about|player|riot\s*id|for|of|is|last|\d+|matches?|games?|its|it's|it|try|please|just|here(?:'s)?|this(?:\s+is)?|also|the|user(?:\s+id)?|account)\s+/i;
 
-export function parseRiotId(content: string): ParsedId | null {
-  const matches = [
-    ...String(content ?? '').matchAll(/([A-Za-z0-9][A-Za-z0-9 ._'-]{1,18})#([A-Za-z0-9]{3,8})/g)
-  ];
-  if (!matches.length) return null;
-  const match = matches[matches.length - 1];
-  let name = match[1].trim();
+function cleanCandidateName(rawName: string, rawTag: string): ParsedId | null {
+  let name = rawName.trim();
   let previous = '';
   while (name !== previous) {
     previous = name;
@@ -111,11 +218,40 @@ export function parseRiotId(content: string): ParsedId | null {
     name = name.replace(/^['’]\s*/, '').trim();
   }
   name = name.replace(/^(?:id|is)\s+/i, '').trim();
-  const tag = match[2].trim();
+  const tag = rawTag.trim();
   if (name.length < 3 || name.length > 16 || !/[A-Za-z]/.test(name) || tag.length < 3 || tag.length > 8) {
     return null;
   }
   return { name, tag, raw: `${name}#${tag}` };
+}
+
+export function parseRiotId(content: string): ParsedId | null {
+  const all = parseAllRiotIds(content);
+  return all.length ? all[all.length - 1] : null;
+}
+
+export function parseAllRiotIds(content: string): ParsedId[] {
+  const matches = [
+    ...String(content ?? '').matchAll(/([A-Za-z0-9][A-Za-z0-9 ._'-]{1,18})#([A-Za-z0-9]{3,8})/g)
+  ];
+  const out: ParsedId[] = [];
+  for (const match of matches) {
+    const parsed = cleanCandidateName(match[1], match[2]);
+    if (parsed && !out.some((p) => p.raw.toLowerCase() === parsed.raw.toLowerCase())) out.push(parsed);
+  }
+  return out;
+}
+
+export function parseCountExplicit(content: string): number | null {
+  const text = String(content ?? '');
+  const last = text.match(/\blast\s+(\d{1,3})\b/i);
+  const games = text.match(/\b(\d{1,3})\s*(?:matches|games)\b/i);
+  const analyze = text.match(/\b(?:analyse|analyze|review)\b[^#]*#\S+\s+(\d{1,3})\b/i);
+  const raw = last?.[1] ?? games?.[1] ?? analyze?.[1];
+  if (!raw) return null;
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(1, Math.min(config.maxMatches, n));
 }
 
 export function parseCount(content: string): number {
@@ -198,6 +334,7 @@ async function loadStats(
   state.advanced = advanced;
   state.plan = plan;
   state.report = report;
+  persistLinksNow();
   emitRecords(res, summary, advanced, plan);
   saveSnapshot({
     riotId: res.riotId,
@@ -321,7 +458,8 @@ async function sendAnalysis(
   await ctx.edit({
     content: `${dataCaption(res, summary)}\n${links}${howTo}`.trim(),
     embeds,
-    files: png ? [{ attachment: png, name: `coach-${res.riotId.replace('#', '-')}.png` }] : undefined
+    files: png ? [{ attachment: png, name: `coach-${res.riotId.replace('#', '-')}.png` }] : undefined,
+    components: [coachButtonsRow()]
   });
 
   if (includeHeatmaps) {
@@ -431,14 +569,22 @@ async function handleLink(ctx: ReplyContext, userId: string, parsed: ParsedId, c
     return;
   }
   cooldowns.set(userId, now + COOLDOWN_MS);
-  const count = parseCount(content);
   const state = stateFor(userId);
+  const count = parseCountExplicit(content) ?? state.settings.count ?? parseCount(content);
   const analyze = isAnalyzeRequest(content);
 
   if (canReuse(state, parsed.raw, count) && state.res && state.summary && state.plan && state.advanced !== undefined) {
     await sendAnalysis(ctx, state.res, state.summary, state.advanced, state.plan, analyze);
     return;
   }
+
+  if (!guildBudgetAllows(ctx.guildId)) {
+    await ctx.edit(
+      'this server hit its hourly pull limit. wait a bit, or pull the sample in a DM instead (same limits per person, no server budget).'
+    );
+    return;
+  }
+  recordGuildPull(ctx.guildId);
 
   await ctx.edit(
     `Pulling **${parsed.raw}** last ${count} standard games${
@@ -455,6 +601,46 @@ async function handleLink(ctx: ReplyContext, userId: string, parsed: ParsedId, c
     console.error('[data] pull failed', error);
     await ctx.edit(`Could not pull that sample. ${errorMessage(error)}`);
   }
+}
+
+async function handleCompare(ctx: ReplyContext, userId: string, content: string): Promise<boolean> {
+  if (!/\bcompare\b/i.test(content) && !/\bvs\.?\b/i.test(content)) return false;
+  const ids = parseAllRiotIds(content);
+  if (ids.length < 2) return false;
+  const now = Date.now();
+  if (now < (cooldowns.get(userId) ?? 0)) {
+    await ctx.edit('Easy. Give me a few seconds between data pulls.');
+    return true;
+  }
+  cooldowns.set(userId, now + COOLDOWN_MS);
+  if (!guildBudgetAllows(ctx.guildId)) {
+    await ctx.edit('this server hit its hourly pull limit. try again later, or compare in a DM.');
+    return true;
+  }
+  recordGuildPull(ctx.guildId);
+  recordGuildPull(ctx.guildId);
+  const [first, second] = ids;
+  await ctx.edit(`Pulling **${first.raw}** and **${second.raw}** for a side-by-side. Takes a bit longer than usual.`);
+  try {
+    const state = stateFor(userId);
+    const count = parseCountExplicit(content) ?? state.settings.count ?? 20;
+    const a = await loadStats(state, first.name, first.tag, count);
+    const otherState: UserState = { history: [], settings: { aiEnabled: true, digest: false } };
+    const b = await loadStats(otherState, second.name, second.tag, count);
+    await ctx.edit({
+      content: `head to head on the last ${count} standard games each. same rules for both: draws excluded, detail-backed where available.`,
+      embeds: [
+        compareEmbed(
+          { riotId: a.res.riotId, summary: a.summary, advanced: a.advanced },
+          { riotId: b.res.riotId, summary: b.summary, advanced: b.advanced }
+        )
+      ]
+    });
+  } catch (error) {
+    console.error('[data] compare failed', error);
+    await ctx.edit(`Could not pull one of those samples. ${errorMessage(error)}`);
+  }
+  return true;
 }
 
 async function handleVctMatch(ctx: ReplyContext, matchId: string): Promise<void> {
@@ -496,9 +682,72 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
     return;
   }
   if (/^help\b/i.test(content) || /^commands?\b/i.test(content)) {
-    await ctx.edit({ embeds: [helpEmbed()] });
+    await ctx.edit({ embeds: [helpEmbed()], components: [linkButtonRow()] });
     return;
   }
+
+  const state = stateFor(userId);
+
+  if (/^unlink\b|forget me|delete my data/i.test(content)) {
+    clearUserState(userId);
+    await ctx.edit('done, forgotten. your link and sample are cleared on this bot. send your id again anytime to start over.');
+    return;
+  }
+
+  const setCount = content.match(/^(?:set|default)\s+(?:matches|games)\s+(\d{1,3})/i);
+  if (setCount) {
+    const n = Math.max(1, Math.min(config.maxMatches, Number.parseInt(setCount[1], 10) || 20));
+    state.settings.count = n;
+    await ctx.edit(`done. I'll pull ${n} games by default now. you can still say a different number in any message.`);
+    return;
+  }
+
+  const aiToggle = content.match(/\b(?:ai|gemini)\s+(off|on|disable|enable)\b/i);
+  if (aiToggle) {
+    state.settings.aiEnabled = ['on', 'enable'].includes(aiToggle[1].toLowerCase());
+    await ctx.edit(
+      state.settings.aiEnabled
+        ? 'ai replies back on. I will phrase the precomputed numbers naturally again.'
+        : 'ai replies off. from now on you only get the deterministic cards, no phrasing layer.'
+    );
+    return;
+  }
+
+  const digestToggle = content.match(/\bdigest\s+(on|off|enable|disable|subscribe|unsubscribe)\b/i);
+  if (digestToggle) {
+    state.settings.digest = ['on', 'enable', 'subscribe'].includes(digestToggle[1].toLowerCase());
+    await ctx.edit(
+      state.settings.digest
+        ? 'weekly digest on. I will DM you a short check-in at most once a week, only when I already have a sample loaded. say `digest off` anytime.'
+        : 'weekly digest off. no scheduled messages from me.'
+    );
+    return;
+  }
+
+  if (/^glossary\b/i.test(content) || /^what is (?:a )?(kast|acs|adr|support range|traded death)/i.test(content)) {
+    await ctx.edit({ embeds: [glossaryEmbed()] });
+    return;
+  }
+
+  if (/^next check\b|^what else/i.test(content)) {
+    if (!(await ensureFresh(ctx, userId, state))) return;
+    if (!state.plan || !state.res) {
+      await ctx.edit('nothing loaded to check yet. link first with `my valo id is Name#TAG`.');
+      return;
+    }
+    if (!state.plan.nextChecks.length) {
+      await ctx.edit('that is honestly the only clear leak in this sample right now. play a few more games and I will look again.');
+      return;
+    }
+    await ctx.edit({
+      content: 'next things worth a look, different problems from the main fix:',
+      embeds: state.plan.nextChecks.map((i) => coachEmbed(state.res!, { ...state.plan!, primary: i, nextChecks: [] })!).filter(Boolean),
+      components: [coachButtonsRow()]
+    });
+    return;
+  }
+
+  if (await handleCompare(ctx, userId, content)) return;
 
   const vctMatch = content.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i);
   if (vctMatch) {
@@ -511,8 +760,6 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
     await handleLink(ctx, userId, parsed, content);
     return;
   }
-
-  const state = stateFor(userId);
 
   if (isHeatmapRequest(content)) {
     if (!(await ensureFresh(ctx, userId, state))) return;
@@ -540,7 +787,8 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
       content: coach
         ? `ok here's the one thing I'd fix first for **${state.res!.riotId}**:`
         : `honestly nothing jumps out as a clear leak in these ${state.summary?.games ?? 0} games yet. play a few more and ask me again.`,
-      embeds
+      embeds,
+      components: [coachButtonsRow()]
     });
     return;
   }
@@ -583,7 +831,7 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
 
   if (state.res && state.summary) {
     pushHistory(state, 'user', content);
-    if (config.geminiApiKey) {
+    if (config.geminiApiKey && state.settings.aiEnabled) {
       try {
         const text = await generateNlpReply(
           content,
@@ -609,9 +857,9 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
     if (isStatsRequest(content)) {
       const coach = state.plan ? coachEmbed(state.res, state.plan) : null;
       if (coach) {
-        await ctx.edit({ embeds: [summaryEmbed(state.res, state.summary, state.advanced ?? null), coach] });
+        await ctx.edit({ embeds: [summaryEmbed(state.res, state.summary, state.advanced ?? null), coach], components: [coachButtonsRow()] });
       } else {
-        await ctx.edit({ embeds: [summaryEmbed(state.res, state.summary, state.advanced ?? null)] });
+        await ctx.edit({ embeds: [summaryEmbed(state.res, state.summary, state.advanced ?? null)], components: [coachButtonsRow()] });
       }
       return;
     }
@@ -621,7 +869,7 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
     return;
   }
 
-  if (config.geminiApiKey) {
+  if (config.geminiApiKey && state.settings.aiEnabled) {
     try {
       const text = await generateNlpReply(content, null, null, null, null, state.history);
       if (text) {
@@ -636,10 +884,10 @@ export async function handleText(userId: string, rawContent: string, ctx: ReplyC
   }
 
   if (isStatsRequest(content)) {
-    await ctx.edit(notLinkedHint());
+    await ctx.edit({ content: notLinkedHint(), components: [linkButtonRow()] });
     return;
   }
-  await ctx.edit({ embeds: [helpEmbed()] });
+  await ctx.edit({ embeds: [helpEmbed()], components: [linkButtonRow()] });
 }
 
 /** Test-only: simulate a linked account whose cached sample has expired. */

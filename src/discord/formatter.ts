@@ -1,4 +1,4 @@
-import { EmbedBuilder } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
 import { AdvancedStats, CoachPlan, Insight } from '../analytics/types';
 import { FetchResult, PlayerSummary } from '../data/types';
 
@@ -184,6 +184,117 @@ export function helpEmbed(): EmbedBuilder {
       }
     )
     .setFooter({ text: BRAND });
+}
+
+export function coachButtonsRow(): ActionRowBuilder<ButtonBuilder> {
+  const mk = (id: string, label: string, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    mk('cp:heatmap', 'Show heatmap'),
+    mk('cp:dashboard', 'Dashboard'),
+    mk('cp:next', 'Next check'),
+    mk('cp:why', 'Why?'),
+    mk('cp:matches', 'Last 10 matches')
+  );
+}
+
+export function linkButtonRow(): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId('cp:link').setLabel('Link my account').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('cp:demo').setLabel('Try the demo').setStyle(ButtonStyle.Secondary)
+  );
+}
+
+export function glossaryEmbed(): EmbedBuilder {
+  return new EmbedBuilder()
+    .setColor(RED)
+    .setTitle('Coach Pool glossary')
+    .setDescription('What the numbers in your cards actually mean.')
+    .addFields(
+      { name: 'KAST', value: 'Rounds where you got a kill, an assist, survived, or your death was traded within 5 seconds.' },
+      { name: 'Traded death', value: 'A teammate killed your killer within the trade window (5s by default).' },
+      { name: 'Support range', value: 'A living teammate within 1500 world units at the kill moment, close enough to swing and trade.' },
+      { name: 'Isolated death', value: 'You died with no living teammate in support range, so nobody could trade you.' },
+      { name: 'Opening duel', value: 'First blood or first death of the round.' },
+      { name: 'ACS / ADR', value: 'Combat score per round / damage dealt per round (utility damage included).' },
+      { name: 'Lobby percentile', value: 'Where you rank vs the other 9 players in the same matches. 80 means you beat 80% of the lobby on that stat.' },
+      { name: 'Kill-then-die', value: 'Got a kill and died in the same round. Usually means re-peeking the same angle instead of resetting.' }
+    )
+    .setFooter({ text: BRAND });
+}
+
+export function compareEmbed(
+  a: { riotId: string; summary: PlayerSummary; advanced: AdvancedStats | null },
+  b: { riotId: string; summary: PlayerSummary; advanced: AdvancedStats | null }
+): EmbedBuilder {
+  const line = (label: string, va: string, vb: string) =>
+    `**${label}**\n${a.riotId}: ${va}\n${b.riotId}: ${vb}`;
+  const adv = (pick: (x: AdvancedStats) => string) =>
+    a.advanced && b.advanced ? pick(a.advanced) : 'n/a';
+  const advB = (pick: (x: AdvancedStats) => string) =>
+    a.advanced && b.advanced ? pick(b.advanced) : 'n/a';
+  return new EmbedBuilder()
+    .setColor(RED)
+    .setTitle(clip(`Compare ${a.riotId} vs ${b.riotId}`, 256))
+    .addFields(
+      {
+        name: 'Record',
+        value: clip(
+          line('W/L/D', recordLine(a.summary), recordLine(b.summary)) +
+            '\n' +
+            line('Win rate', winRateLine(a.summary), winRateLine(b.summary)),
+          1024
+        ),
+        inline: false
+      },
+      {
+        name: 'Output',
+        value: clip(
+          line('K/D', String(a.summary.kd), String(b.summary.kd)) +
+            '\n' +
+            line('ACS', pct(a.summary.avgCombatScore), pct(b.summary.avgCombatScore)),
+          1024
+        ),
+        inline: false
+      },
+      {
+        name: 'Round shape',
+        value: clip(
+          line('ADR', adv((x) => String(x.adr ?? 'n/a')), advB((x) => String(x.adr ?? 'n/a'))) +
+            '\n' +
+            line('KAST', adv((x) => pct(x.kastPct)), advB((x) => pct(x.kastPct))) +
+            '\n' +
+            line('Traded deaths', adv((x) => pct(x.trades.tradedPct)), advB((x) => pct(x.trades.tradedPct))),
+          1024
+        ),
+        inline: false
+      }
+    )
+    .setFooter({ text: `${BRAND} · same sample size rules apply to both (last 20 by default)` })
+    .setTimestamp(new Date());
+}
+
+export function welcomeEmbed(inviteUrl: string | null): EmbedBuilder {
+  const embed = new EmbedBuilder()
+    .setColor(RED)
+    .setTitle('Coach Pool joined this server')
+    .setDescription(
+      [
+        'I am a data-first Valorant coach. I only reply when tagged, replied to, or used in a DM or slash command, so I will not spam your channels.',
+        '',
+        'Get started:',
+        '• Tag me with your Riot ID: `@Coach Pool my valo id is Name#TAG`',
+        '• Or try the offline demo: `@Coach Pool DEMO#1234`',
+        '• Then ask `coach me`, `show heatmap`, or `dashboard`',
+        '',
+        'Only Competitive and Unrated count. Draws stay draws. Every claim shows exact evidence.'
+      ].join('\n')
+    );
+  if (inviteUrl) {
+    embed.addFields({ name: 'Invite Coach Pool elsewhere', value: inviteUrl });
+  }
+  embed.setFooter({ text: BRAND });
+  return embed;
 }
 
 export function wakeText(): string {
