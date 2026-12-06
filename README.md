@@ -187,12 +187,64 @@ Discord (mention, reply, or DM):
 | `analyse Name#TAG last 20` | summary card + coach card (+ heatmaps) |
 | `what am i doing wrong?` / `coach me` | primary focus card |
 | `why?` | follow-up in chat voice |
+| `compare Name#TAG vs Name2#TAG2` | side-by-side stat embed for two players |
+| `next check` | secondary insights from other families |
+| `set matches 50` | per-user default pull size |
+| `ai off` / `ai on` | toggle natural-language phrasing |
+| `digest on` / `digest off` | opt-in weekly DM check-in (off by default) |
+| `glossary` | plain-English metric definitions |
+| `unlink` | delete linked account, sample, and settings held by the bot |
 | `show heatmap [Map]` | per-map death heatmaps |
 | `dashboard` | PNG coach card |
 | `last 10 matches` | match list |
 | `DEMO#1234` | deterministic synthetic sample (offline) |
 
-Slash commands: `/link`, `/wake`, `/help`.
+Coach cards carry buttons (heatmap, dashboard, next check, why, last
+matches); first-run replies carry a link button that opens a Riot ID modal.
+
+Slash commands: `/link`, `/analyse`, `/dashboard`, `/heatmap`, `/wake`,
+`/invite`, `/setup`, `/glossary`, `/unlink`.
+
+## Installation
+
+Fastest path for a server owner:
+
+1. Create the Discord application and bot (see Setup below).
+2. Invite with minimum permissions via `/invite` in any server the bot is
+   already in, or build the URL directly:
+   `https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=2147601408&scope=bot%20applications.commands`
+   (permissions are View Channel, Send Messages, Embed Links, Attach Files,
+   Read Message History, and Use Application Commands; never Administrator).
+3. The bot posts a welcome embed on joining a server and registers slash
+   commands for that guild immediately.
+4. Run `/setup` in Discord to verify token, client ID, API keys, channel
+   permissions, persistence, and token settings. The same checks run at
+   startup and log warnings for missing channel permissions.
+
+Local installers:
+
+```bash
+bash scripts/setup.sh        # interactive .env creation (mode 600)
+docker compose up -d --build # or: npm install && npm run build && npm start
+```
+
+Optional persistence (`DATA_FILE`) stores linked accounts and dashboard
+snapshots in one JSON file (atomic write via temp file and rename), plus a
+sibling `<file>.details/` directory caching provider match detail across
+restarts. With the compose file, set `DATA_FILE=/data/coach-pool.json` to use
+the mounted volume. Leave it empty for fully in-memory operation.
+
+Privacy and scale controls (all env-driven, off by default):
+
+- `DASHBOARD_TOKENS=1` requires the per-snapshot share token (`?k=...`) on
+  `/dashboard` pages; Discord-sent links carry it automatically.
+- `ALLOWED_GUILD_IDS=id1,id2` restricts the instance to listed guilds (DMs
+  always allowed).
+- `GUILD_PULL_LIMIT_PER_HOUR` caps data pulls per guild per rolling hour.
+- `LOG_CHANNEL_ID` receives owner error notifications;
+  `LOG_FORMAT=json` switches to structured one-line logs.
+- Weekly digests are per-user opt-in (`digest on`) and only send when a
+  sample is already loaded; the bot never pulls data just to send one.
 
 HTTP (`src/index.ts`):
 
@@ -229,6 +281,12 @@ ceiling; every knob is environment-driven.
 | `LIST_CACHE_TTL_MS` | 600000 | stored-match list cache |
 | `SUPPORT_RADIUS` | 1500 | world units for support-range spacing |
 | `TRADE_WINDOW_MS` | 5000 | trade window after a death |
+| `DATA_FILE` | empty | opt-in JSON persistence for links, snapshots, detail cache |
+| `DASHBOARD_TOKENS` | off | require per-dashboard share tokens on HTTP pages |
+| `ALLOWED_GUILD_IDS` | empty | guild allowlist for public installs |
+| `GUILD_PULL_LIMIT_PER_HOUR` | 60 | per-guild pull budget (0 disables) |
+| `LOG_CHANNEL_ID` | empty | owner error notification channel |
+| `LOG_FORMAT` | text | set `json` for structured logs |
 
 ## Setup and deployment
 
